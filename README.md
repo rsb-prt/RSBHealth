@@ -1,1 +1,43 @@
-# RSBHealth
+# RSB Health
+
+App pessoal de saúde, dieta e rotina. PWA offline-first: **todos os dados ficam no aparelho** (IndexedDB). O código é público; nenhum dado pessoal entra neste repositório.
+
+Endereço: https://rsb-prt.github.io/RSBHealth/ (no iPhone: Safari › Compartilhar › Adicionar à Tela de Início).
+
+## O que tem (MVP, fase 1)
+
+- **Perfis** separados por pessoa, com senha. Todo registro leva o perfil; o banco de alimentos é compartilhado.
+- **Apple Health**: importa o `export.zip` nativo (ou `export.xml`) em streaming, num Web Worker, e agrega por dia: peso, % de gordura, massa magra, energia ativa e basal, passos, sono (total, profundo, REM), FC de repouso, VFC. Em somas, fica a fonte de maior total do dia, para não contar iPhone e Watch em dobro.
+- **Alimentos**: tabela TACO (597 alimentos) com lista de checkboxes, estados ativo, pausado (até uma data) e excluído (restaurável), e cadastro pelo rótulo.
+- **Diário** por refeição, em gramas da balança; marca de "dia completo".
+- **Meta calórica adaptativa**: estimativa inicial por Mifflin-St Jeor ou Katch-McArdle; depois, gasto real = ingestão média dos dias completos − variação do peso de tendência (EMA) × 7.700 kcal/kg, numa janela de 14 a 28 dias. Meta semanal com déficit pelo ritmo escolhido, limites de segurança e variação máxima de 150 kcal por semana. Macros: proteína por kg, carboidrato low carb, gordura no restante (mínimo por kg) e fibra.
+- **Painel de pendências** e gráficos de tendência.
+- **Exames laboratoriais**: importa o JSON gerado dos laudos, mostra a evolução de cada indicador com a faixa de referência e destaca valores fora da faixa.
+- **Rotina**: semana-modelo editável (treinos superior/inferior 4x, medições, exportação do Health) e arquivo `.ics` para o Calendário.
+- **Backup criptografado** (PBKDF2 + AES-GCM) para guardar ou passar para outro aparelho.
+
+Fase 2 (próxima): receitas, cardápio semanal, lista de compras, plano de treino com exercícios animados (free-exercise-db), sincronização criptografada pelo Google Drive, Google Agenda.
+
+## Desenvolvimento
+
+```bash
+npm install
+npm run dev      # http://localhost:5173/RSBHealth/
+npm test         # testes da lógica (src/lib/core) e do banco
+npm run check    # tipos
+npm run build
+```
+
+Estrutura:
+
+- `src/lib/core/`: lógica pura em TypeScript, sem navegador e com testes (meta, macros, importador, .ics, criptografia, exames). Base para um futuro app iOS com Capacitor.
+- `src/lib/db.ts` e `src/lib/repo.ts`: banco local (Dexie) e a única camada que acessa o IndexedDB.
+- `src/routes/`: telas.
+
+O GitHub Actions roda testes e publica no GitHub Pages a cada push na `main`.
+
+## Fontes de dados
+
+- TACO — Tabela Brasileira de Composição de Alimentos, 4ª ed. revisada e ampliada. NEPA/UNICAMP, 2011. "É permitida a reprodução total ou parcial do material, desde que seja citada a fonte." Extraída via [taco-br-mcp](https://github.com/ianhudsonai/taco-br-mcp) (MIT).
+
+Ferramenta pessoal de acompanhamento; não é dispositivo médico e não substitui acompanhamento profissional.
