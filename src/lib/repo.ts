@@ -1,0 +1,291 @@
+import { db, uid, PROFILE_TABLES, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
+import { addDays, ageOn, dateRange, today, weekStart, type ISODate } from './core/dates';
+import { effectiveStatus, type Food, type FoodPref, type FoodStatus } from './core/foods';
+import { scale, sum, type Nutrients } from './core/nutrients';
+import { calorieTarget, estimateTdee, trendWeights, type DayPoint, type TdeeEstimate } from './core/energy';
+import { macroTargets, DEFAULT_MACROS, type MacroTargets } from './core/macros';
+import { hashPassword, verifyPassword, encryptText, decryptText, type EncryptedFile } from './core/crypto';
+import type { DailyHealth } from './core/healthParse';
+import type { ExamImportFile } from './core/exams';
+import type { RoutineBlock } from './core/ics';
+
+/* ---------- Alimentos (banco compartilhado) ---------- */
+
+export async function ensureFoodsSeeded(d: HealthDB = db): Promise<number> {
+  const n = await d.foods.where('fonte').equals('TACO').count();
+  if (n > 0) return n;
+  const { default: taco } = await import('../data/taco.json');
+  const foods: Food[] = (taco as any[]).map((t) => ({
+    id: 'taco-' + t.taco,
+    nome: t.nome,
+    grupo: t.grupo,
+    fonte: 'TACO',
+    per100: { kcal: t.kcal, prot: t.prot, gord: t.gord, carb: t.carb, fibra: t.fibra, ca: t.ca, mg: t.mg, fe: t.fe, na: t.na, k: t.k, zn: t.zn, vitc: t.vitc }
+  }));
+  await d.foods.bulkPut(foods);
+  return foods.length;
+}
+
+export const allFoods = () => db.foods.toArray();
+
+export async function saveCustomFood(f: Omit<Food, 'id'> & { id?: string }): Promise<string> {
+  const id = f.id ?? 'custom-' + uid();
+  await db.foods.put({ ...f, id });
+  return id;
+}
+
+export const foodPrefs = (profileId: string) => db.foodPrefs.where('profileId').equals(profileId).toArray();
+
+export async function setFoodStatus(profileId: string, foodId: string, status: FoodStatus | null, pausadoAte?: ISODate) {
+  if (status === null) return db.foodPrefs.delete([profileId, foodId]);
+  const cur = await db.foodPrefs.get([profileId, foodId]);
+  await db.foodPrefs.put({ ...cur, profileId, foodId, status, pausadoAte: status === 'pausado' ? pausadoAte : undefined });
+}
+
+/** Alimentos ativos do perfil hoje (pausas vencidas voltam sozinhas). */
+export async function activeFoods(profileId: string, on: ISODate = today()): Promise<Food[]> {
+  const prefs = await foodPrefs(profileId);
+  const ids = prefs.filter((p) => effectiveStatus(p, on) === 'ativo').map((p) => p.foodId);
+  return (await db.foods.bulkGet(ids)).filter((f): f is Food => !!f).sort((a, b) => a.nome.localeCompare(b.nome));
+}
+
+/* ---------- Perfis ---------- */
+
+export const listProfiles = () => db.profiles.toArray();
+
+export async function createProfile(p: Omit<Profile, 'id' | 'senha' | 'criadoEm'>, senha: string | null): Promise<Profile> {
+  const prof: Profile = { ...p, id: uid(), senha: senha ? await hashPassword(senha) : null, criadoEm: new Date().toISOString() };
+  await db.profiles.add(prof);
+  await seedRoutine(prof.id);
+  return prof;
+}
+
+export const updateProfile = (p: Profile) => db.profiles.put(p);
+
+export async function setProfilePassword(p: Profile, senha: string | null) {
+  await db.profiles.put({ ...p, senha: senha ? await hashPassword(senha) : null });
+}
+
+export async function checkPassword(p: Profile, senha: string): Promise<boolean> {
+  return p.senha ? verifyPassword(senha, p.senha) : true;
+}
+
+export async function deleteProfile(profileId: string) {
+  await db.transaction('rw', [db.profiles, ...PROFILE_TABLES.map((t) => db[t])], async () => {
+    for (const t of PROFILE_TABLES) await db[t].where('profileId').equals(profileId).delete();
+    await db.profiles.delete(profileId);
+  });
+}
+
+export function defaultProfile(): Omit<Profile, 'id' | 'senha' | 'criadoEm'> {
+  return { nome: '', sexo: 'M', nascimento: '1980-01-01', alturaCm: 175, fatorAtividade: 1.5, ritmoPct: 0.5, janelaDias: 21, macros: { ...DEFAULT_MACROS } };
+}
+
+/* ---------- Diário alimentar ---------- */
+
+export const logsOn = (profileId: string, data: ISODate) => db.logs.where('[profileId+data]').equals([profileId, data]).toArray();
+
+export async function addLog(profileId: string, data: ISODate, refeicao: Meal, food: Food, gramas: number) {
+  const log: FoodLog = { id: uid(), profileId, data, refeicao, foodId: food.id, nome: food.nome, gramas, n: scale(food.per100, gramas) };
+  await db.logs.add(log);
+  return log;
+}
+
+export const deleteLog = (id: string) => db.logs.delete(id);
+
+export async function updateLogGrams(log: FoodLog, gramas: number) {
+  const food = await db.foods.get(log.foodId);
+  const per100 = food?.per100 ?? scale(log.n, 100 / log.gramas);
+  await db.logs.put({ ...log, gramas, n: scale(per100, gramas) });
+}
+
+export async function setDayComplete(profileId: string, date: ISODate, completo: boolean) {
+  await db.dayMeta.put({ profileId, date, completo });
+}
+
+export async function dayMeta(profileId: string, date: ISODate): Promise<DayMeta | undefined> {
+  return db.dayMeta.get([profileId, date]);
+}
+
+/* ---------- Apple Health e medidas ---------- */
+
+export async function saveHealthDays(profileId: string, days: DailyHealth[]) {
+  await db.health.bulkPut(days.map((d) => ({ ...d, profileId })));
+  await setMeta(profileId, 'ultimaImportacaoHealth', { em: new Date().toISOString(), ultimoDia: days.at(-1)?.date ?? null, dias: days.length });
+}
+
+export const healthDays = (profileId: string) => db.health.where('profileId').equals(profileId).toArray();
+
+export const measurements = (profileId: string) => db.measurements.where('profileId').equals(profileId).sortBy('data');
+
+export async function saveMeasurement(m: Omit<Measurement, 'id'> & { id?: string }) {
+  await db.measurements.put({ ...m, id: m.id ?? uid() });
+}
+
+export const deleteMeasurement = (id: string) => db.measurements.delete(id);
+
+/* ---------- Metadados ---------- */
+
+export async function getMeta<T>(profileId: string, key: string): Promise<T | undefined> {
+  return (await db.meta.get([profileId, key]))?.value as T | undefined;
+}
+export const setMeta = (profileId: string, key: string, value: unknown) => db.meta.put({ profileId, key, value });
+
+/* ---------- Série diária e meta calórica ---------- */
+
+export type SeriesDay = DayPoint & Omit<Partial<HealthDay>, 'weight' | 'fatPct'>;
+
+/** Junta Apple Health, medidas manuais e diário numa série por dia. */
+export async function dailySeries(profileId: string, from: ISODate, to: ISODate): Promise<SeriesDay[]> {
+  const [health, meas, logs, metas] = await Promise.all([
+    db.health.where('[profileId+date]').between([profileId, from], [profileId, to], true, true).toArray(),
+    db.measurements.where('[profileId+data]').between([profileId, from], [profileId, to], true, true).toArray(),
+    db.logs.where('[profileId+data]').between([profileId, from], [profileId, to], true, true).toArray(),
+    db.dayMeta.where('[profileId+date]').between([profileId, from], [profileId, to], true, true).toArray()
+  ]);
+  const h = new Map(health.map((x) => [x.date, x]));
+  const m = new Map<ISODate, Measurement>();
+  for (const x of meas) m.set(x.data, { ...m.get(x.data), ...x });
+  const intake = new Map<ISODate, number>();
+  for (const l of logs) intake.set(l.data, (intake.get(l.data) ?? 0) + (l.n.kcal ?? 0));
+  const done = new Map(metas.map((x) => [x.date, x.completo]));
+  return dateRange(from, to).map((date) => {
+    const hd = h.get(date), md = m.get(date);
+    return {
+      ...hd,
+      date,
+      weight: hd?.weight ?? md?.pesoKg ?? null,
+      fatPct: hd?.fatPct ?? md?.gorduraPct ?? null,
+      intakeKcal: intake.has(date) ? Math.round(intake.get(date)!) : null,
+      complete: done.get(date) ?? false
+    };
+  });
+}
+
+export interface DayPlan {
+  target: WeeklyTarget;
+  estimate: TdeeEstimate;
+  macros: MacroTargets;
+  peso: number | null;
+}
+
+/**
+ * Meta da semana: calculada na primeira abertura da semana e guardada,
+ * com variação limitada em relação à semana anterior.
+ */
+export async function weeklyPlan(profile: Profile, on: ISODate = today(), force = false): Promise<DayPlan> {
+  const semana = weekStart(on);
+  const end = addDays(semana, -1);
+  const series = await dailySeries(profile.id, addDays(end, -120), on);
+  const trend = trendWeights(series.filter((d) => d.date <= on));
+  const peso = [...trend].reverse().find((t) => t.trend != null)?.trend ?? null;
+  const body = { sex: profile.sexo, age: ageOn(profile.nascimento, on), heightCm: profile.alturaCm, activityFactor: profile.fatorAtividade };
+  const estimate = estimateTdee(series, body, { end, windowDays: profile.janelaDias });
+
+  let target = await db.targets.get([profile.id, semana]);
+  if (!target || force) {
+    const prev = await db.targets.get([profile.id, addDays(semana, -7)]);
+    const t = calorieTarget({ tdee: estimate.tdee, bmr: estimate.bmr, weight: peso ?? 80, sex: profile.sexo, ratePctPerWeek: profile.ritmoPct, previous: prev?.kcal ?? null });
+    target = { profileId: profile.id, semana, kcal: t.kcal, tdee: estimate.tdee, metodo: estimate.method, bmr: estimate.bmr, pesoTendencia: peso, limitadoPor: t.limitedBy, criadoEm: new Date().toISOString() };
+    await db.targets.put(target);
+  }
+  return { target, estimate, macros: macroTargets(target.kcal, peso ?? 80, profile.macros), peso };
+}
+
+export const targetsHistory = (profileId: string) => db.targets.where('profileId').equals(profileId).sortBy('semana');
+
+export async function totalsOn(profileId: string, data: ISODate): Promise<Nutrients> {
+  return sum((await logsOn(profileId, data)).map((l) => l.n));
+}
+
+/* ---------- Exames ---------- */
+
+export async function importExams(profileId: string, f: ExamImportFile): Promise<{ indicadores: number; resultados: number; ignorados: number }> {
+  const inds = new Map(f.indicadores.map((i) => [i.id, i]));
+  let ignorados = 0;
+  await db.transaction('rw', db.examIndicators, db.examResults, async () => {
+    await db.examIndicators.bulkPut(f.indicadores.map((i) => ({ ...i, profileId })));
+    const existing = await db.examResults.where('profileId').equals(profileId).toArray();
+    const seen = new Set(existing.map((r) => r.indicador + '|' + r.data));
+    const novos = [];
+    for (const r of f.resultados) {
+      const k = r.indicador + '|' + r.data;
+      if (seen.has(k)) { ignorados++; continue; }
+      seen.add(k);
+      const ind = inds.get(r.indicador)!;
+      novos.push({ id: uid(), profileId, indicador: r.indicador, data: r.data, valor: r.valor, ref_min: r.ref_min ?? ind.ref_min, ref_max: r.ref_max ?? ind.ref_max, laboratorio: r.laboratorio, obs: r.obs });
+    }
+    await db.examResults.bulkAdd(novos);
+  });
+  return { indicadores: f.indicadores.length, resultados: f.resultados.length - ignorados, ignorados };
+}
+
+export const examIndicators = (profileId: string) => db.examIndicators.where('profileId').equals(profileId).toArray();
+export const examResults = (profileId: string) => db.examResults.where('profileId').equals(profileId).toArray();
+export const deleteExamResult = (id: string) => db.examResults.delete(id);
+export async function addExamResult(r: Omit<import('./core/exams').ExamResult, 'id'>) {
+  await db.examResults.add({ ...r, id: uid() });
+}
+
+/* ---------- Rotina ---------- */
+
+export const routine = (profileId: string) => db.routine.where('profileId').equals(profileId).toArray();
+export const saveBlock = (profileId: string, b: RoutineBlock) => db.routine.put({ ...b, profileId });
+export const deleteBlock = (id: string) => db.routine.delete(id);
+
+/** Semana-base do estudo: superior/inferior 4x por semana, mais medições e exportação. */
+export async function seedRoutine(profileId: string) {
+  const b = (titulo: string, categoria: RoutineBlock['categoria'], dias: number[], inicio: string, duracaoMin: number, alarmeMin: number | null): RoutineBlock =>
+    ({ id: uid(), titulo, categoria, dias, inicio, duracaoMin, alarmeMin, ativo: true });
+  const blocks = [
+    b('Treino Superior A', 'Treino', [0], '07:00', 60, 15),
+    b('Treino Inferior A', 'Treino', [1], '07:00', 60, 15),
+    b('Treino Superior B', 'Treino', [3], '07:00', 60, 15),
+    b('Treino Inferior B', 'Treino', [4], '07:00', 60, 15),
+    b('Pesagem', 'Medição', [0, 1, 2, 3, 4, 5, 6], '06:30', 5, 0),
+    b('Circunferências e revisão semanal', 'Medição', [0], '06:40', 15, 0),
+    b('Exportar Apple Health', 'Outro', [6], '20:00', 10, 0),
+    b('Cardápio e compras', 'Compras', [5], '10:00', 30, 30)
+  ];
+  await db.routine.bulkPut(blocks.map((x) => ({ ...x, profileId })));
+}
+
+/* ---------- Backup criptografado ---------- */
+
+export interface BackupContent {
+  app: 'rsbhealth';
+  versao: 1;
+  criadoEm: string;
+  perfil: Profile;
+  alimentosProprios: Food[];
+  tabelas: Record<string, unknown[]>;
+}
+
+export async function exportProfile(profileId: string): Promise<BackupContent> {
+  const perfil = (await db.profiles.get(profileId))!;
+  const tabelas: Record<string, unknown[]> = {};
+  for (const t of PROFILE_TABLES) tabelas[t] = await db[t].where('profileId').equals(profileId).toArray();
+  const alimentosProprios = (await db.foods.toArray()).filter((f) => f.fonte !== 'TACO');
+  return { app: 'rsbhealth', versao: 1, criadoEm: new Date().toISOString(), perfil, alimentosProprios, tabelas };
+}
+
+export async function encryptedBackup(profileId: string, senha: string): Promise<EncryptedFile> {
+  const content = await exportProfile(profileId);
+  const enc = await encryptText(JSON.stringify(content), senha);
+  await setMeta(profileId, 'ultimoBackup', new Date().toISOString());
+  return enc;
+}
+
+/** Restaura um perfil do backup, substituindo os dados desse perfil neste aparelho. */
+export async function restoreBackup(file: EncryptedFile, senha: string): Promise<Profile> {
+  const content = JSON.parse(await decryptText(file, senha)) as BackupContent;
+  if (content.app !== 'rsbhealth') throw new Error('Backup de outro app.');
+  const pid = content.perfil.id;
+  await db.transaction('rw', [db.profiles, db.foods, ...PROFILE_TABLES.map((t) => db[t])], async () => {
+    for (const t of PROFILE_TABLES) await db[t].where('profileId').equals(pid).delete();
+    await db.profiles.put(content.perfil);
+    await db.foods.bulkPut(content.alimentosProprios);
+    for (const t of PROFILE_TABLES) await (db[t] as any).bulkPut(content.tabelas[t] ?? []);
+  });
+  return content.perfil;
+}

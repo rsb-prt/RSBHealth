@@ -1,0 +1,11 @@
+node_modules
+dist
+dev-dist
+*.local
+.DS_Store
+# Nunca commitar dados pessoais
+export.zip
+export.xml
+*.healthbackup
+exames*.json
+*.pdf
