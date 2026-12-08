@@ -37,7 +37,7 @@ describe('.ics', () => {
 describe('criptografia', () => {
   it('backup ida e volta', async () => {
     const enc = await encryptText('{"a":1}', 'senha', 1000);
-    expect(enc.dados).not.toContain('a');
+    expect(atob(enc.dados)).not.toContain('"a"');
     expect(await decryptText(enc, 'senha')).toBe('{"a":1}');
     await expect(decryptText(enc, 'errada')).rejects.toThrow('Senha incorreta');
   });
