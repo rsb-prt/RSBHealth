@@ -17,7 +17,7 @@
   let ultimaImp = $state<{ em: string; ultimoDia: string | null; dias: number } | null>(null);
 
   async function load() {
-    serie = await dailySeries(profile.id, addDays(hoje, -dias), hoje);
+    serie = await dailySeries(profile.id, addDays(hoje, -(dias - 1)), hoje);
     meds = (await measurements(profile.id)).reverse();
     metas = (await targetsHistory(profile.id)).reverse();
     ultimaImp = (await getMeta(profile.id, 'ultimaImportacaoHealth')) ?? null;
@@ -93,7 +93,7 @@
 </div>
 
 <div class="tabs">
-  {#each [30, 90, 180, 365] as d}<button class:on={dias === d} onclick={() => { dias = d; load(); }}>{d} dias</button>{/each}
+  {#each [7, 30, 90, 180, 365] as d}<button class:on={dias === d} onclick={() => { dias = d; load(); }}>{d} dias</button>{/each}
 </div>
 
 <div class="card">
@@ -106,13 +106,13 @@
 <div class="card"><h2>Gordura corporal (%)</h2><Chart unit="%" series={[{ label: '% gordura', points: pts('fatPct'), dots: true }]} /></div>
 <div class="card"><h2>Ingestão × gasto do Watch (kcal)</h2>
   <Chart decimals={0} unit="kcal" series={[
-    { label: 'Ingestão registrada', points: pts('intakeKcal'), dots: true },
-    { label: 'Ativa + basal (Watch)', points: serie.map((d) => ({ x: d.date, y: d.activeKcal != null && d.basalKcal != null ? d.activeKcal + d.basalKcal : null })), color: 'var(--warn)' }
+    { label: 'Ingestão registrada', points: pts('intakeKcal'), dots: true, avg: true },
+    { label: 'Ativa + basal (Watch)', points: serie.map((d) => ({ x: d.date, y: d.activeKcal != null && d.basalKcal != null ? d.activeKcal + d.basalKcal : null })), color: 'var(--warn)', avg: true }
   ]} />
 </div>
-<div class="card"><h2>Sono (horas)</h2><Chart unit="h" series={[{ label: 'Sono', points: pts('sleepMin', (v) => Math.round((v / 60) * 10) / 10), dots: true }]} /></div>
-<div class="card"><h2>FC de repouso (bpm)</h2><Chart decimals={0} unit="bpm" series={[{ label: 'FC repouso', points: pts('restingHr'), dots: true }]} /></div>
-<div class="card"><h2>VFC (ms)</h2><Chart decimals={0} unit="ms" series={[{ label: 'VFC', points: pts('hrv'), dots: true }]} /></div>
+<div class="card"><h2>Sono (horas)</h2><Chart unit="h" series={[{ label: 'Sono', avg: true, points: pts('sleepMin', (v) => Math.round((v / 60) * 10) / 10), dots: true }]} /></div>
+<div class="card"><h2>FC de repouso (bpm)</h2><Chart decimals={0} unit="bpm" series={[{ label: 'FC repouso', avg: true, points: pts('restingHr'), dots: true }]} /></div>
+<div class="card"><h2>VFC (ms)</h2><Chart decimals={0} unit="ms" series={[{ label: 'VFC', avg: true, points: pts('hrv'), dots: true }]} /></div>
 
 <form class="card" onsubmit={salvarMedida}>
   <h2>Medidas manuais</h2>
