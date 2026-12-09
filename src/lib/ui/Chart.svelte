@@ -1,6 +1,6 @@
 <script lang="ts">
   /** Gráfico de linha simples em SVG, sem dependências. */
-  interface Serie { label: string; points: { x: string; y: number | null }[]; color?: string; dots?: boolean; line?: boolean }
+  interface Serie { label: string; points: { x: string; y: number | null }[]; color?: string; dots?: boolean; line?: boolean; avg?: boolean }
   let { series, band = null, height = 180, unit = '', decimals = 1 }: {
     series: Serie[]; band?: { min: number | null; max: number | null } | null; height?: number; unit?: string; decimals?: number;
   } = $props();
@@ -31,6 +31,23 @@
     }
     return d;
   }
+  const fmtY = (y: number) => y.toLocaleString('pt-BR', { maximumFractionDigits: decimals });
+  /** Média do período por série (só as que pedem avg), com a posição do rótulo ajustada para não sobrepor. */
+  const medias = $derived.by(() => {
+    const out: { color: string; v: number; y: number; ly: number }[] = [];
+    for (const s of series) {
+      if (!s.avg) continue;
+      const v = s.points.map((p) => p.y).filter((y): y is number => y != null);
+      if (!v.length) continue;
+      const m = v.reduce((a, b) => a + b, 0) / v.length;
+      const y = sy(m);
+      // Rótulo acima da linha; abaixo se estiver colado no topo.
+      let ly = y - 5 < P.t + 11 ? y + 14 : y - 5;
+      for (const o of out) if (Math.abs(o.ly - ly) < 13) ly = o.ly <= ly ? o.ly + 14 : o.ly - 14;
+      out.push({ color: s.color ?? 'var(--accent)', v: m, y, ly });
+    }
+    return out;
+  });
   const fmtX = (x: string) => x.slice(8, 10) + '/' + x.slice(5, 7) + (xs.length && xs[0].slice(0, 4) !== xs[xs.length - 1].slice(0, 4) ? '/' + x.slice(2, 4) : '');
 </script>
 
@@ -43,7 +60,7 @@
     {/if}
     {#each ticks as t}
       <line x1={P.l} x2={W - P.r} y1={sy(t)} y2={sy(t)} stroke="var(--line)" />
-      <text x={P.l - 6} y={sy(t) + 4} text-anchor="end" font-size="11" fill="var(--muted)">{t.toLocaleString('pt-BR', { maximumFractionDigits: decimals })}</text>
+      <text x={P.l - 6} y={sy(t) + 4} text-anchor="end" font-size="11" fill="var(--muted)">{fmtY(t)}</text>
     {/each}
     {#if xs.length}
       <text x={P.l} y={height - 6} font-size="11" fill="var(--muted)">{fmtX(xs[0])}</text>
@@ -58,6 +75,10 @@
           {#if p.y != null}<circle cx={sx(p.x)} cy={sy(p.y)} r="2.6" fill={s.color ?? 'var(--accent)'} opacity="0.55"><title>{fmtX(p.x)}: {p.y.toLocaleString('pt-BR')} {unit}</title></circle>{/if}
         {/each}
       {/if}
+    {/each}
+    {#each medias as m}
+      <line x1={P.l} x2={W - P.r} y1={m.y} y2={m.y} stroke={m.color} stroke-width="1.4" stroke-dasharray="6 4" opacity="0.9" />
+      <text x={W - P.r - 4} y={m.ly} text-anchor="end" font-size="12" font-weight="600" fill={m.color} stroke="var(--card, #fff)" stroke-width="3" paint-order="stroke">média {fmtY(m.v)}{unit ? ' ' + unit : ''}</text>
     {/each}
   </svg>
   {#if series.length > 1}
