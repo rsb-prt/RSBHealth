@@ -2,7 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import type { ISODate } from './core/dates';
 import type { Food, FoodPref } from './core/foods';
 import type { Nutrients } from './core/nutrients';
-import type { DailyHealth } from './core/healthParse';
+import type { DailyHealth, HealthWorkout, WorkoutRoute } from './core/healthParse';
 import type { ExamIndicator, ExamResult } from './core/exams';
 import type { RoutineBlock } from './core/ics';
 import type { PasswordHash } from './core/crypto';
@@ -43,6 +43,31 @@ export interface FoodLog {
 }
 
 export interface HealthDay extends DailyHealth { profileId: string }
+
+export interface HealthWorkoutRow extends HealthWorkout { profileId: string }
+/** Rota GPS: fica numa tabela à parte e só é lida quando o treino é aberto. */
+export interface RouteRow extends WorkoutRoute { profileId: string; workoutId: string }
+
+export interface ExerciseSet { reps?: number | null; kg?: number | null; seg?: number | null }
+export interface ExerciseEntry { nome: string; series: ExerciseSet[]; obs?: string }
+
+/**
+ * Sessão registrada pelo usuário. Pode estar associada a um treino do Apple Health (workoutId)
+ * ou existir sozinha (treino sem o Watch). Reimportar o Health nunca altera estes registros.
+ */
+export interface WorkoutLog {
+  id: string;
+  profileId: string;
+  data: ISODate;
+  workoutId?: string;
+  titulo: string;
+  exercicios: ExerciseEntry[];
+  /** Percepção de esforço, 1 a 10. */
+  esforco?: number | null;
+  duracaoMin?: number | null;
+  obs?: string;
+  criadoEm: string;
+}
 
 export interface DayMeta { profileId: string; date: ISODate; completo: boolean }
 
@@ -86,6 +111,9 @@ export class HealthDB extends Dexie {
   examResults!: Table<ExamResult, string>;
   routine!: Table<RoutineBlock & { profileId: string }, string>;
   meta!: Table<Meta, [string, string]>;
+  workouts!: Table<HealthWorkoutRow, [string, string]>;
+  routes!: Table<RouteRow, [string, string]>;
+  workoutLogs!: Table<WorkoutLog, string>;
 
   constructor(name = 'rsbhealth') {
     super(name);
@@ -103,10 +131,15 @@ export class HealthDB extends Dexie {
       routine: 'id, profileId',
       meta: '[profileId+key], profileId'
     });
+    this.version(2).stores({
+      workouts: '[profileId+id], profileId, [profileId+date]',
+      routes: '[profileId+workoutId], profileId',
+      workoutLogs: 'id, profileId, [profileId+data], [profileId+workoutId]'
+    });
   }
 }
 
-export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta'] as const;
+export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs'] as const;
 
 export const db = new HealthDB();
 

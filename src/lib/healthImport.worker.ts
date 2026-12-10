@@ -1,15 +1,16 @@
 /// <reference lib="webworker" />
 import { Unzip, UnzipInflate } from 'fflate';
-import { HealthAggregator } from './core/healthParse';
+import { HealthAggregator, parseGpx, routeFileDate, routeKey, type DailyHealth, type HealthWorkout, type WorkoutRoute } from './core/healthParse';
 
 /**
  * Lê o export do Apple Health (ZIP ou export.xml) em pedaços, sem carregar o arquivo inteiro
- * na memória, e devolve os dias agregados.
+ * na memória, e devolve os dias agregados, os treinos e as rotas GPS (já simplificadas).
  */
 export type WorkerIn = { file: File; since: string | null };
+export type ImportResult = { days: DailyHealth[]; workouts: HealthWorkout[]; routes: (WorkoutRoute & { workoutId: string })[]; records: number };
 export type WorkerOut =
   | { type: 'progress'; read: number; total: number; records: number }
-  | { type: 'done'; days: import('./core/healthParse').DailyHealth[]; records: number }
+  | ({ type: 'done' } & ImportResult)
   | { type: 'error'; message: string };
 
 const post = (m: WorkerOut) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
@@ -18,6 +19,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
   const { file, since } = ev.data;
   const agg = new HealthAggregator({ since });
   const decoder = new TextDecoder();
+  const routes = new Map<string, WorkoutRoute>();
   const isZip = /\.zip$/i.test(file.name) || file.type.includes('zip');
   let found = !isZip;
   let read = 0;
@@ -30,13 +32,28 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       unzip = new Unzip();
       unzip.register(UnzipInflate);
       unzip.onfile = (f) => {
-        if (!/(^|\/)export\.xml$/.test(f.name)) return;
-        found = true;
-        f.ondata = (err, data, final) => {
-          if (err) { failure = err; return; }
-          agg.feed(decoder.decode(data, { stream: !final }));
-        };
-        f.start();
+        if (/(^|\/)export\.xml$/.test(f.name)) {
+          found = true;
+          f.ondata = (err, data, final) => {
+            if (err) { failure = err; return; }
+            agg.feed(decoder.decode(data, { stream: !final }));
+          };
+          f.start();
+        } else if (/workout-routes\/[^/]+\.gpx$/i.test(f.name)) {
+          const d = routeFileDate(f.name);
+          if (since && d && d < since) return; // não descompacta rotas antigas
+          const dec = new TextDecoder();
+          const parts: string[] = [];
+          f.ondata = (err, data, final) => {
+            if (err) return; // rota com defeito: segue sem ela
+            parts.push(dec.decode(data, { stream: !final }));
+            if (final) {
+              const r = parseGpx(parts.join(''), routeKey(f.name));
+              if (r) routes.set(r.file, r);
+            }
+          };
+          f.start();
+        }
       };
     }
     for (;;) {
@@ -45,7 +62,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       read += value.length;
       if (unzip) unzip.push(value);
       if (failure) throw failure;
-      else agg.feed(decoder.decode(value, { stream: true }));
+      else if (!unzip) agg.feed(decoder.decode(value, { stream: true }));
       if (read - lastPost > 4_000_000) {
         lastPost = read;
         post({ type: 'progress', read, total: file.size, records: agg.records });
@@ -54,7 +71,13 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     if (failure) throw failure;
     if (!isZip) agg.feed(decoder.decode());
     if (!found) throw new Error('Não achei o export.xml dentro do ZIP.');
-    post({ type: 'done', days: agg.finish(), records: agg.records });
+    const days = agg.finish();
+    const out: ImportResult['routes'] = [];
+    for (const w of agg.workouts) {
+      const r = w.routeFile ? routes.get(routeKey(w.routeFile)) : undefined;
+      if (r) { w.hasRoute = true; out.push({ ...r, workoutId: w.id }); }
+    }
+    post({ type: 'done', days, workouts: agg.workouts, routes: out, records: agg.records });
   } catch (e) {
     post({ type: 'error', message: e instanceof Error ? e.message : String(e) });
   }
