@@ -12,6 +12,7 @@
   import Exames from './routes/Exames.svelte';
   import Rotina from './routes/Rotina.svelte';
   import Ajustes from './routes/Ajustes.svelte';
+  import Treinos from './routes/Treinos.svelte';
 
   let ready = $state(false);
   let erro = $state('');
@@ -31,6 +32,7 @@
     { path: '/hoje', label: 'Hoje', icon: 'M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10' },
     { path: '/diario', label: 'Diário', icon: 'M6 3h12v18H6zM9 7h6M9 11h6M9 15h4' },
     { path: '/alimentos', label: 'Alimentos', icon: 'M12 21c-4 0-7-3-7-8 0-3 2-6 5-6 1 0 1.5.5 2 .5S13 7 14 7c3 0 5 3 5 6 0 5-3 8-7 8zM12 7c0-2 1-4 3-4' },
+    { path: '/treinos', label: 'Treinos', icon: 'M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11' },
     { path: '/dados', label: 'Dados', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
     { path: '/mais', label: 'Mais', icon: 'M5 12h.01M12 12h.01M19 12h.01' }
   ];
@@ -51,6 +53,7 @@
       {:else if current === '/diario'}<Diario />
       {:else if current === '/alimentos'}<Alimentos />
       {:else if current === '/dados'}<Dados />
+      {:else if current === '/treinos'}<Treinos />
       {:else if current === '/exames'}<Exames />
       {:else if current === '/rotina'}<Rotina />
       {:else if current === '/ajustes'}<Ajustes />

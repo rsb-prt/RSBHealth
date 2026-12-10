@@ -1,16 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { session, fmt } from '../lib/session.svelte';
-  import { dailySeries, deleteMeasurement, getMeta, measurements, saveHealthDays, saveMeasurement, targetsHistory, weeklyPlan, type SeriesDay } from '../lib/repo';
+  import { dailySeries, deleteMeasurement, getMeta, measurements, saveHealthImport, saveMeasurement, targetsHistory, weeklyPlan, type SeriesDay } from '../lib/repo';
   import { addDays, formatBR, today } from '../lib/core/dates';
   import { trendWeights } from '../lib/core/energy';
   import type { Measurement, WeeklyTarget } from '../lib/db';
   import type { WorkerOut } from '../lib/healthImport.worker';
   import Chart from '../lib/ui/Chart.svelte';
+  import Corpo from './dados/Corpo.svelte';
+  import Sono from './dados/Sono.svelte';
 
   const profile = session.profile!;
   const hoje = today();
   let dias = $state(90);
+  let secao = $state<'resumo' | 'corpo' | 'sono'>('resumo');
   let serie = $state<SeriesDay[]>([]);
   let meds = $state<Measurement[]>([]);
   let metas = $state<WeeklyTarget[]>([]);
@@ -47,10 +50,10 @@
       if (m.type === 'progress') progresso = m;
       else if (m.type === 'error') { impErro = m.message; progresso = null; w.terminate(); }
       else {
-        await saveHealthDays(profile.id, m.days);
+        await saveHealthImport(profile.id, m);
         // Dados novos: recalcula a meta da semana com o peso e o gasto atualizados.
         await weeklyPlan(profile, hoje, true);
-        impMsg = `${m.days.length} dias importados (${m.records.toLocaleString('pt-BR')} registros lidos)${since ? ', a partir de ' + formatBR(since) : ''}. Você já pode apagar o arquivo de exportação.`;
+        impMsg = `${m.days.length} dias, ${m.workouts.length} treinos e ${m.routes.length} rotas importados (${m.records.toLocaleString('pt-BR')} registros lidos)${since ? ', a partir de ' + formatBR(since) : ''}. Você já pode apagar o arquivo de exportação.`;
         progresso = null; w.terminate(); input.value = '';
         await load();
       }
@@ -78,7 +81,7 @@
   <h2>Apple Health</h2>
   <p class="small muted" style="margin-top:0">
     No iPhone: Saúde › foto do perfil › Exportar Todos os Dados de Saúde. Escolha aqui o <strong>export.zip</strong> (ou o export.xml).
-    A leitura acontece só neste aparelho. Arquivos grandes demoram alguns minutos; no Mac é mais rápido.
+    Use o ZIP para trazer também as rotas GPS dos treinos. A leitura acontece só neste aparelho. Arquivos grandes demoram alguns minutos; no Mac é mais rápido.
   </p>
   {#if ultimaImp}<p class="small">Última importação: {formatBR(ultimaImp.em.slice(0, 10))}, dados até {ultimaImp.ultimoDia ? formatBR(ultimaImp.ultimoDia) : '—'}.</p>{/if}
   {#if progresso}
@@ -96,6 +99,17 @@
   {#each [7, 30, 90, 180, 365] as d}<button class:on={dias === d} onclick={() => { dias = d; load(); }}>{d} dias</button>{/each}
 </div>
 
+<div class="seg">
+  <button class:on={secao === 'resumo'} onclick={() => (secao = 'resumo')}>Resumo</button>
+  <button class:on={secao === 'corpo'} onclick={() => (secao = 'corpo')}>Corpo</button>
+  <button class:on={secao === 'sono'} onclick={() => (secao = 'sono')}>Sono</button>
+</div>
+
+{#if secao === 'corpo'}
+  <Corpo {serie} {meds} alturaCm={profile.alturaCm} />
+{:else if secao === 'sono'}
+  <Sono {serie} />
+{:else}
 <div class="card">
   <h2>Peso (kg)</h2>
   <Chart unit="kg" series={[
@@ -113,7 +127,10 @@
 <div class="card"><h2>Sono (horas)</h2><Chart unit="h" series={[{ label: 'Sono', avg: true, points: pts('sleepMin', (v) => Math.round((v / 60) * 10) / 10), dots: true }]} /></div>
 <div class="card"><h2>FC de repouso (bpm)</h2><Chart decimals={0} unit="bpm" series={[{ label: 'FC repouso', avg: true, points: pts('restingHr'), dots: true }]} /></div>
 <div class="card"><h2>VFC (ms)</h2><Chart decimals={0} unit="ms" series={[{ label: 'VFC', avg: true, points: pts('hrv'), dots: true }]} /></div>
+<p class="small muted">Treinos, atividade diária, VO₂ máx. e mobilidade ficam na aba <a href="#/treinos">Treinos</a>.</p>
+{/if}
 
+{#if secao !== 'sono'}
 <form class="card" onsubmit={salvarMedida}>
   <h2>Medidas manuais</h2>
   <p class="small muted" style="margin-top:0">Circunferências uma vez por semana, de manhã, com fita de trava. Peso e gordura aqui só se não vierem do Apple Health.</p>
@@ -141,6 +158,7 @@
     </table>
   {/if}
 </form>
+{/if}
 
 {#if metas.length}
   <div class="card">

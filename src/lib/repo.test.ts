@@ -73,4 +73,26 @@ describe('repositório', () => {
     expect(r).toHaveLength(1);
     expect(r[0].ref_max).toBe(17);
   });
+
+  it('guarda treinos e rotas por perfil e preserva a associação ao reimportar', async () => {
+    const a = await perfil('A'), b = await perfil('B');
+    const w = { id: 'Running-1', date: '2026-01-05', start: '2026-01-05 18:00:00 -0300', end: '2026-01-05 18:30:00 -0300', startMs: 1, endMs: 2, type: 'Running', source: 'Watch', durationMin: 30, stats: [], meta: {}, events: {}, routeFile: '/workout-routes/r.gpx' };
+    const route = { workoutId: 'Running-1', file: 'r.gpx', pts: [-23.5, -46.6, 700, 0, -23.49, -46.6, 701, 60], distKm: 1.1, gainM: 1, durationS: 60, splits: [] };
+    await repo.saveHealthImport(a.id, { days: [{ date: '2026-01-05', vo2max: 40 }], workouts: [w], routes: [route] });
+    const log = await repo.saveWorkoutLog({ profileId: a.id, data: '2026-01-05', workoutId: w.id, titulo: 'Corrida + core', exercicios: [{ nome: 'Prancha', series: [{ seg: 60 }] }] });
+    // Reimportação sem o ZIP (só o XML): treino continua marcado com rota e o registro do usuário fica.
+    await repo.saveHealthImport(a.id, { days: [], workouts: [{ ...w, durationMin: 31 }], routes: [] });
+    const got = await repo.getWorkout(a.id, w.id);
+    expect(got?.durationMin).toBe(31);
+    expect(got?.hasRoute).toBe(true);
+    expect((await repo.getRoute(a.id, w.id))?.distKm).toBe(1.1);
+    expect((await repo.logForWorkout(a.id, w.id))?.id).toBe(log.id);
+    expect(await repo.workoutsBetween(b.id, '2026-01-01', '2026-01-31')).toHaveLength(0);
+    expect(await repo.exerciseNames(a.id)).toEqual(['Prancha']);
+    expect((await repo.lastWorkoutLog(a.id, 'Outro'))?.id).toBe(log.id);
+    expect((await repo.dailySeries(a.id, '2026-01-05', '2026-01-05'))[0].vo2max).toBe(40);
+    await repo.deleteProfile(a.id);
+    expect(await db.routes.count()).toBe(0);
+    expect(await db.workoutLogs.count()).toBe(0);
+  });
 });

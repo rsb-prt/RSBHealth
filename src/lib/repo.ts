@@ -1,11 +1,11 @@
-import { db, uid, PROFILE_TABLES, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
+import { db, uid, PROFILE_TABLES, type WorkoutLog, type HealthWorkoutRow, type RouteRow, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
 import { addDays, ageOn, dateRange, today, weekStart, type ISODate } from './core/dates';
 import { effectiveStatus, type Food, type FoodPref, type FoodStatus } from './core/foods';
 import { scale, sum, type Nutrients } from './core/nutrients';
 import { calorieTarget, estimateTdee, trendWeights, type DayPoint, type TdeeEstimate } from './core/energy';
 import { macroTargets, DEFAULT_MACROS, type MacroTargets } from './core/macros';
 import { hashPassword, verifyPassword, encryptText, decryptText, type EncryptedFile } from './core/crypto';
-import type { DailyHealth } from './core/healthParse';
+import type { DailyHealth, HealthWorkout, WorkoutRoute } from './core/healthParse';
 import type { ExamImportFile } from './core/exams';
 import type { RoutineBlock } from './core/ics';
 
@@ -114,6 +114,17 @@ export async function saveHealthDays(profileId: string, days: DailyHealth[]) {
   await setMeta(profileId, 'ultimaImportacaoHealth', { em: new Date().toISOString(), ultimoDia: days.at(-1)?.date ?? null, dias: days.length });
 }
 
+/** Grava uma importação completa: dias, treinos e rotas. Os registros de exercícios do usuário não são tocados. */
+export async function saveHealthImport(profileId: string, r: { days: DailyHealth[]; workouts: HealthWorkout[]; routes: (WorkoutRoute & { workoutId: string })[] }) {
+  await db.transaction('rw', db.workouts, db.routes, async () => {
+    const withRoute = new Set((await db.routes.where('profileId').equals(profileId).primaryKeys()).map((k) => k[1]));
+    for (const x of r.routes) withRoute.add(x.workoutId);
+    await db.workouts.bulkPut(r.workouts.map((w) => ({ ...w, profileId, hasRoute: withRoute.has(w.id) || undefined })));
+    await db.routes.bulkPut(r.routes.map((x) => ({ ...x, profileId })));
+  });
+  await saveHealthDays(profileId, r.days);
+}
+
 export const healthDays = (profileId: string) => db.health.where('profileId').equals(profileId).toArray();
 
 export const measurements = (profileId: string) => db.measurements.where('profileId').equals(profileId).sortBy('data');
@@ -123,6 +134,45 @@ export async function saveMeasurement(m: Omit<Measurement, 'id'> & { id?: string
 }
 
 export const deleteMeasurement = (id: string) => db.measurements.delete(id);
+
+/* ---------- Treinos ---------- */
+
+/** Treinos do Health no período, sem as rotas (que ficam em outra tabela). */
+export const workoutsBetween = (profileId: string, from: ISODate, to: ISODate) =>
+  db.workouts.where('[profileId+date]').between([profileId, from], [profileId, to], true, true).toArray();
+export const getWorkout = (profileId: string, id: string) => db.workouts.get([profileId, id]);
+export const getRoute = (profileId: string, workoutId: string): Promise<RouteRow | undefined> => db.routes.get([profileId, workoutId]);
+
+export const logsBetween = (profileId: string, from: ISODate, to: ISODate) =>
+  db.workoutLogs.where('[profileId+data]').between([profileId, from], [profileId, to], true, true).toArray();
+export const getWorkoutLog = (id: string) => db.workoutLogs.get(id);
+export const logForWorkout = (profileId: string, workoutId: string) => db.workoutLogs.where('[profileId+workoutId]').equals([profileId, workoutId]).first();
+
+export async function saveWorkoutLog(l: Omit<WorkoutLog, 'id' | 'criadoEm'> & { id?: string; criadoEm?: string }): Promise<WorkoutLog> {
+  const log: WorkoutLog = { ...l, id: l.id ?? uid(), criadoEm: l.criadoEm ?? new Date().toISOString() };
+  await db.workoutLogs.put(log);
+  return log;
+}
+export const deleteWorkoutLog = (id: string) => db.workoutLogs.delete(id);
+
+/** Última sessão registrada (de preferência com o mesmo título), para repetir os exercícios. */
+export async function lastWorkoutLog(profileId: string, titulo?: string, antesDe?: ISODate): Promise<WorkoutLog | undefined> {
+  const all = (await db.workoutLogs.where('profileId').equals(profileId).toArray())
+    .filter((l) => l.exercicios.length && (!antesDe || l.data <= antesDe))
+    .sort((a, b) => b.data.localeCompare(a.data) || b.criadoEm.localeCompare(a.criadoEm));
+  return (titulo && all.find((l) => l.titulo === titulo)) || all[0];
+}
+
+/** Nomes de exercícios já usados pelo perfil, do mais frequente ao menos. */
+export async function exerciseNames(profileId: string): Promise<string[]> {
+  const count = new Map<string, number>();
+  await db.workoutLogs.where('profileId').equals(profileId).each((l) => {
+    for (const e of l.exercicios) if (e.nome) count.set(e.nome, (count.get(e.nome) ?? 0) + 1);
+  });
+  return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+}
+
+export type { HealthWorkoutRow };
 
 /* ---------- Metadados ---------- */
 
