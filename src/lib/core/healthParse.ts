@@ -99,6 +99,9 @@ export interface WorkoutRoute {
   distKm: number;
   gainM: number;
   durationS: number;
+  /** Primeiro e último ponto (ms UTC), para ligar a rota ao treino pelo horário. */
+  startMs?: number;
+  endMs?: number;
   /** Segundos de cada km completo (calculado com todos os pontos, antes de simplificar). */
   splits: number[];
 }
@@ -550,11 +553,61 @@ export function parseGpx(text: string, file: string, maxPts = 1000): WorkoutRout
   const pts: number[] = [];
   for (const i of idx) pts.push(round(lat[i], 6), round(lon[i], 6), Number.isFinite(ele[i]) ? round(ele[i], 1) : 0, Number.isFinite(t[i]) ? Math.round((t[i] - t0) / 1000) : 0);
   const tEnd = t[n - 1];
-  return { file, pts, distKm: round(total / 1000, 2), gainM: Math.round(gain), durationS: Number.isFinite(tEnd) ? Math.round((tEnd - t0) / 1000) : 0, splits };
+  return {
+    file, pts, distKm: round(total / 1000, 2), gainM: Math.round(gain), durationS: Number.isFinite(tEnd) ? Math.round((tEnd - t0) / 1000) : 0, splits,
+    startMs: Number.isFinite(t[0]) ? t[0] : undefined, endMs: Number.isFinite(tEnd) ? tEnd : undefined
+  };
 }
 
 /** "/workout-routes/route_2026-01-05_7.12am.gpx" -> "route_2026-01-05_7.12am.gpx" */
 export const routeKey = (path: string) => path.split('/').pop() ?? path;
+
+/**
+ * Chave de comparação do nome do arquivo: só letras e números. O iPhone usa espaço estreito
+ * (U+202F) antes de "AM/PM" e o ZIP pode trazer o nome em outra codificação.
+ */
+export const routeMatchKey = (path: string) => routeKey(path).normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Nome de arquivo do ZIP sem a marca de UTF-8: o leitor decodifica como Latin-1 e acentos
+ * ou espaços especiais viram lixo ("â\x80¯"). Refaz a leitura como UTF-8.
+ */
+export function fixZipName(name: string): string {
+  if (!/[\u0080-\u00ff]/.test(name) || /[^\u0000-\u00ff]/.test(name)) return name;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(name, (c) => c.charCodeAt(0)));
+  } catch {
+    return name;
+  }
+}
+
+/**
+ * Liga cada treino à sua rota: primeiro pelo arquivo citado no XML (FileReference);
+ * se não bater, pelo horário (rota que começa dentro do treino, com 5 min de folga).
+ * Devolve workoutId -> rota.
+ */
+export function matchRoutes(workouts: HealthWorkout[], routes: WorkoutRoute[]): Map<string, WorkoutRoute> {
+  const out = new Map<string, WorkoutRoute>();
+  const byKey = new Map(routes.map((r) => [routeMatchKey(r.file), r]));
+  const used = new Set<WorkoutRoute>();
+  for (const w of workouts) {
+    const r = w.routeFile ? byKey.get(routeMatchKey(w.routeFile)) : undefined;
+    if (r && !used.has(r)) { out.set(w.id, r); used.add(r); }
+  }
+  const SLACK = 5 * 60000;
+  for (const w of workouts) {
+    if (out.has(w.id)) continue;
+    let best: WorkoutRoute | null = null, bestOverlap = 0;
+    for (const r of routes) {
+      if (used.has(r) || r.startMs == null) continue;
+      if (r.startMs < w.startMs - SLACK || r.startMs > w.endMs + SLACK) continue;
+      const overlap = Math.min(w.endMs, r.endMs ?? r.startMs) - Math.max(w.startMs, r.startMs) + 1;
+      if (overlap > bestOverlap) { best = r; bestOverlap = overlap; }
+    }
+    if (best) { out.set(w.id, best); used.add(best); }
+  }
+  return out;
+}
 
 /** Data no nome do arquivo de rota, para pular rotas antigas sem descompactar. */
 export function routeFileDate(path: string): ISODate | null {

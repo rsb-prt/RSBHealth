@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { Unzip, UnzipInflate } from 'fflate';
-import { HealthAggregator, parseGpx, routeFileDate, routeKey, type DailyHealth, type HealthWorkout, type WorkoutRoute } from './core/healthParse';
+import { HealthAggregator, fixZipName, matchRoutes, parseGpx, routeFileDate, routeKey, type DailyHealth, type HealthWorkout, type WorkoutRoute } from './core/healthParse';
 
 /**
  * Lê o export do Apple Health (ZIP ou export.xml) em pedaços, sem carregar o arquivo inteiro
@@ -40,7 +40,8 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           };
           f.start();
         } else if (/workout-routes\/[^/]+\.gpx$/i.test(f.name)) {
-          const d = routeFileDate(f.name);
+          const name = fixZipName(f.name);
+          const d = routeFileDate(name);
           if (since && d && d < since) return; // não descompacta rotas antigas
           const dec = new TextDecoder();
           const parts: string[] = [];
@@ -48,7 +49,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
             if (err) return; // rota com defeito: segue sem ela
             parts.push(dec.decode(data, { stream: !final }));
             if (final) {
-              const r = parseGpx(parts.join(''), routeKey(f.name));
+              const r = parseGpx(parts.join(''), routeKey(name));
               if (r) routes.set(r.file, r);
             }
           };
@@ -73,8 +74,9 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     if (!found) throw new Error('Não achei o export.xml dentro do ZIP.');
     const days = agg.finish();
     const out: ImportResult['routes'] = [];
+    const match = matchRoutes(agg.workouts, [...routes.values()]);
     for (const w of agg.workouts) {
-      const r = w.routeFile ? routes.get(routeKey(w.routeFile)) : undefined;
+      const r = match.get(w.id);
       if (r) { w.hasRoute = true; out.push({ ...r, workoutId: w.id }); }
     }
     post({ type: 'done', days, workouts: agg.workouts, routes: out, records: agg.records });

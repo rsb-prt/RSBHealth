@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HealthAggregator, nightOf, parseGpx, parseHealthDate, routeFileDate } from './healthParse';
+import { HealthAggregator, fixZipName, matchRoutes, nightOf, parseGpx, parseHealthDate, routeFileDate } from './healthParse';
 
 const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <HealthData locale="pt_BR">
@@ -139,5 +139,29 @@ describe('importador do Apple Health', () => {
   it('ignora registros antes de "since"', () => {
     const days = run(1000, '2026-01-06');
     expect(days.map((d) => d.date)).toEqual(['2026-01-06']);
+  });
+});
+
+describe('ligação treino ↔ rota', () => {
+  const w = (id: string, s: string, e: string, routeFile?: string) =>
+    ({ id, date: s.slice(0, 10), start: s, end: e, startMs: parseHealthDate(s), endMs: parseHealthDate(e), type: 'Running', source: '', durationMin: 0, stats: [], meta: {}, events: {}, routeFile }) as any;
+  const r = (file: string, s: string, e: string) => ({ file, pts: [], distKm: 1, gainM: 0, durationS: 0, splits: [], startMs: parseHealthDate(s), endMs: parseHealthDate(e) });
+
+  it('casa o nome mesmo com espaço estreito antes de AM/PM e nome do ZIP em Latin-1', () => {
+    const utf8 = 'route_2026-12-07_8.00 AM.gpx';
+    const latin1 = String.fromCharCode(...new TextEncoder().encode(utf8));
+    expect(fixZipName('apple_health_export/workout-routes/' + latin1)).toBe('apple_health_export/workout-routes/' + utf8);
+    expect(fixZipName('route_x.gpx')).toBe('route_x.gpx');
+    const m = matchRoutes([w('a', '2026-12-07 08:00:00 -0300', '2026-12-07 08:40:00 -0300', '/workout-routes/' + utf8)], [r('route_2026-12-07_8.00 AM.gpx', '2026-12-10 08:00:00 -0300', '2026-12-10 08:40:00 -0300')]);
+    expect(m.get('a')?.file).toBe('route_2026-12-07_8.00 AM.gpx');
+  });
+
+  it('sem referência no XML, liga pelo horário', () => {
+    const ws = [w('a', '2026-12-07 08:00:00 -0300', '2026-12-07 08:40:00 -0300'), w('b', '2026-12-08 18:00:00 -0300', '2026-12-08 18:30:00 -0300'), w('c', '2026-12-09 07:00:00 -0300', '2026-12-09 08:00:00 -0300')];
+    const rs = [r('x.gpx', '2026-12-08 18:00:05 -0300', '2026-12-08 18:29:00 -0300'), r('y.gpx', '2026-12-07 08:00:02 -0300', '2026-12-07 08:39:00 -0300')];
+    const m = matchRoutes(ws, rs);
+    expect(m.get('a')?.file).toBe('y.gpx');
+    expect(m.get('b')?.file).toBe('x.gpx');
+    expect(m.has('c')).toBe(false);
   });
 });
