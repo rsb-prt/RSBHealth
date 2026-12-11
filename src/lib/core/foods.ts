@@ -6,7 +6,7 @@ export interface Food {
   id: string;
   nome: string;
   grupo: string;
-  fonte: 'TACO' | 'Rótulo' | 'Manual';
+  fonte: 'TACO' | 'Rótulo' | 'Manual' | 'Receita';
   porcaoPadrao?: number; // g
   per100: Nutrients;
 }

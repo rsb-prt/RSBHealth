@@ -21,7 +21,8 @@ Endereço: https://rsb-prt.github.io/RSBHealth/ (no iPhone: Safari › Compartil
 ## Fase 2
 
 - **Plano de treino**: equipamentos editáveis por perfil (casa e academia); catálogo com os 880 exercícios do free-exercise-db (duas fotos alternando como animação, filtros por músculo, tipo e equipamento); plano gerado pelo equipamento, dias por semana e minutos por sessão (superior/inferior 4x ou corpo inteiro), editável (trocar por alternativas do mesmo músculo, séries, repetições, descanso). Cada sessão do plano vira um registro em Treinos, com meta, sugestão de carga por progressão dupla e cronômetro de descanso. Os ~100 exercícios mais usados têm nome e instruções em português; os demais mantêm o texto original. Fotos ficam em cache após a primeira vez (ou pelo botão "Baixar fotos para usar offline").
-- Próximas: receitas, cardápio semanal e lista de compras; sincronização criptografada pelo Google Drive e Google Agenda.
+- **Receitas, cardápio e compras** (aba Alimentos): receitas da casa (compartilhadas entre perfis) com ingredientes em gramas, peso pronto e nutrientes por porção; cada receita vira também um alimento para o diário. Cardápio semanal por perfil, gerado com os alimentos ativos e as receitas ativas dentro da meta calórica e dos macros (proteína alta, carboidrato baixo, jantar sem amido, gramas de 5 em 5), editável (gramas, trocar por outro alimento do mesmo papel, remover). O diário oferece registrar a refeição prevista. Lista de compras compartilhada: soma os cardápios dos perfis escolhidos, abre as receitas em ingredientes, mantém itens manuais e o que já foi comprado; dá para compartilhar como texto.
+- Próxima: sincronização criptografada pelo Google Drive e Google Agenda.
 
 ## Desenvolvimento
 

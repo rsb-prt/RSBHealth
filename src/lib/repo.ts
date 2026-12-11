@@ -10,6 +10,9 @@ import type { ExamImportFile } from './core/exams';
 import type { RoutineBlock } from './core/ics';
 import { DEFAULT_EQUIPMENT, type EquipmentSets } from './core/exercises';
 import type { TrainingPlan } from './core/trainingPlan';
+import { recipeAsFood, recipeFoodId, type Recipe } from './core/recipes';
+import { generateMenu, missingRoles, ROLE_PT, type WeekMenu } from './core/menuPlan';
+import { aggregateMenus, mergeShopping, type ShoppingItem } from './core/shopping';
 
 /* ---------- Alimentos (banco compartilhado) ---------- */
 
@@ -48,7 +51,10 @@ export async function setFoodStatus(profileId: string, foodId: string, status: F
 export async function activeFoods(profileId: string, on: ISODate = today()): Promise<Food[]> {
   const prefs = await foodPrefs(profileId);
   const ids = prefs.filter((p) => effectiveStatus(p, on) === 'ativo').map((p) => p.foodId);
-  return (await db.foods.bulkGet(ids)).filter((f): f is Food => !!f).sort((a, b) => a.nome.localeCompare(b.nome));
+  const excluidos = new Set(prefs.filter((p) => p.status === 'excluido').map((p) => p.foodId));
+  // Receitas da casa entram sempre (a não ser que o perfil as exclua).
+  const receitas = (await db.foods.where('fonte').equals('Receita').toArray()).filter((f) => !excluidos.has(f.id) && !ids.includes(f.id));
+  return [...(await db.foods.bulkGet(ids)).filter((f): f is Food => !!f), ...receitas].sort((a, b) => a.nome.localeCompare(b.nome));
 }
 
 /* ---------- Perfis ---------- */
@@ -333,6 +339,9 @@ export interface BackupContent {
   criadoEm: string;
   perfil: Profile;
   alimentosProprios: Food[];
+  /** Dados compartilhados da casa (backups antigos não têm). */
+  receitas?: Recipe[];
+  compras?: ShoppingItem[];
   tabelas: Record<string, unknown[]>;
 }
 
@@ -341,7 +350,7 @@ export async function exportProfile(profileId: string): Promise<BackupContent> {
   const tabelas: Record<string, unknown[]> = {};
   for (const t of PROFILE_TABLES) tabelas[t] = await db[t].where('profileId').equals(profileId).toArray();
   const alimentosProprios = (await db.foods.toArray()).filter((f) => f.fonte !== 'TACO');
-  return { app: 'rsbhealth', versao: 1, criadoEm: new Date().toISOString(), perfil, alimentosProprios, tabelas };
+  return { app: 'rsbhealth', versao: 1, criadoEm: new Date().toISOString(), perfil, alimentosProprios, receitas: await db.recipes.toArray(), compras: await db.shopping.toArray(), tabelas };
 }
 
 export async function encryptedBackup(profileId: string, senha: string): Promise<EncryptedFile> {
@@ -356,10 +365,13 @@ export async function restoreBackup(file: EncryptedFile, senha: string): Promise
   const content = JSON.parse(await decryptText(file, senha)) as BackupContent;
   if (content.app !== 'rsbhealth') throw new Error('Backup de outro app.');
   const pid = content.perfil.id;
-  await db.transaction('rw', [db.profiles, db.foods, ...PROFILE_TABLES.map((t) => db[t])], async () => {
+  await db.transaction('rw', [db.profiles, db.foods, db.recipes, db.shopping, ...PROFILE_TABLES.map((t) => db[t])], async () => {
     for (const t of PROFILE_TABLES) await db[t].where('profileId').equals(pid).delete();
     await db.profiles.put(content.perfil);
     await db.foods.bulkPut(content.alimentosProprios);
+    // Receitas e compras são da casa: junta com as deste aparelho (o backup vence em caso de mesmo id).
+    if (content.receitas) await db.recipes.bulkPut(content.receitas);
+    if (content.compras) await db.shopping.bulkPut(content.compras);
     for (const t of PROFILE_TABLES) await (db[t] as any).bulkPut(content.tabelas[t] ?? []);
   });
   return content.perfil;
@@ -423,4 +435,87 @@ export async function startPlanSession(profileId: string, plan: TrainingPlan, di
     series: Array.from({ length: e.series }, () => ({ reps: null, kg: null, seg: null }))
   }));
   return saveWorkoutLog({ profileId, data, titulo: d.nome, exercicios, planoId: plan.id, planoDia: dia, esforco: null, duracaoMin: null });
+}
+
+/* ---------- Receitas (compartilhadas) ---------- */
+
+export const listRecipes = async () => (await db.recipes.toArray()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+export const getRecipe = (id: string) => db.recipes.get(id);
+
+async function foodMap(): Promise<Map<string, Food>> {
+  return new Map((await db.foods.toArray()).map((f) => [f.id, f]));
+}
+
+/** Grava a receita e o alimento correspondente (para o diário). */
+export async function saveRecipe(r: Omit<Recipe, 'id' | 'criadoEm'> & { id?: string; criadoEm?: string }): Promise<Recipe> {
+  const rec: Recipe = { ...r, id: r.id ?? uid(), criadoEm: r.criadoEm ?? new Date().toISOString() };
+  const foods = await foodMap();
+  await db.transaction('rw', db.recipes, db.foods, async () => {
+    await db.recipes.put(rec);
+    await db.foods.put(recipeAsFood(rec, foods));
+  });
+  return rec;
+}
+/** Apaga a receita; o que já foi registrado no diário guarda uma cópia dos nutrientes. */
+export async function deleteRecipe(id: string) {
+  await db.transaction('rw', db.recipes, db.foods, async () => {
+    await db.recipes.delete(id);
+    await db.foods.delete(recipeFoodId(id));
+  });
+}
+
+/* ---------- Cardápio semanal (por perfil) ---------- */
+
+export const getMenu = (profileId: string, semana: ISODate) => db.menus.get([profileId, semana]);
+export const saveMenu = (m: WeekMenu) => db.menus.put(m);
+export const deleteMenu = (profileId: string, semana: ISODate) => db.menus.delete([profileId, semana]);
+
+/** Gera o cardápio da semana com a meta calórica e os macros do perfil. */
+export async function generateWeekMenu(profile: Profile, semana: ISODate): Promise<{ menu: WeekMenu | null; faltam: string[] }> {
+  const [plan, ativos, receitas, foods] = await Promise.all([weeklyPlan(profile, semana), activeFoods(profile.id, semana), listRecipes(), foodMap()]);
+  const alimentos = ativos.filter((f) => f.fonte !== 'Receita');
+  const faltam = missingRoles(alimentos).map((r) => ROLE_PT[r]);
+  if (faltam.length) return { menu: null, faltam };
+  const menu = generateMenu({ profileId: profile.id, semana, datas: dateRange(semana, addDays(semana, 6)), alvo: plan.macros, alimentos, receitas, todosAlimentos: foods });
+  await saveMenu(menu);
+  return { menu, faltam: [] };
+}
+
+/** Registra no diário o que o cardápio previa para a refeição (dá para ajustar as gramas depois). */
+export async function logPlannedMeal(profileId: string, data: ISODate, refeicao: Meal): Promise<number> {
+  const menu = await getMenu(profileId, weekStart(data));
+  const m = menu?.dias.find((d) => d.data === data)?.refeicoes.find((r) => r.refeicao === refeicao);
+  if (!m) return 0;
+  const foods = await foodMap();
+  let n = 0;
+  for (const it of m.itens) {
+    const f = foods.get(it.foodId);
+    if (!f) continue;
+    await addLog(profileId, data, refeicao, f, it.gramas);
+    n++;
+  }
+  return n;
+}
+
+/* ---------- Lista de compras (compartilhada) ---------- */
+
+export const shoppingList = () => db.shopping.toArray();
+export const saveShoppingItem = (i: ShoppingItem) => db.shopping.put(i);
+export const deleteShoppingItem = (id: string) => db.shopping.delete(id);
+export async function addManualItem(nome: string, quantidade: string, categoria = 'Outros') {
+  await db.shopping.add({ id: uid(), nome, quantidade: quantidade || undefined, categoria, comprado: false, origem: 'manual' });
+}
+export const clearBought = () => db.shopping.filter((i) => i.comprado).delete();
+
+/** Refaz os itens do cardápio somando os cardápios da semana dos perfis escolhidos; itens manuais ficam. */
+export async function buildShopping(semana: ISODate, profileIds: string[]): Promise<number> {
+  const menus = (await Promise.all(profileIds.map((p) => getMenu(p, semana)))).filter((m): m is WeekMenu => !!m);
+  const recipes = new Map((await db.recipes.toArray()).map((r) => [r.id, r]));
+  const novos = aggregateMenus(menus, recipes, await foodMap());
+  await db.transaction('rw', db.shopping, async () => {
+    const merged = mergeShopping(await db.shopping.toArray(), novos, uid);
+    await db.shopping.clear();
+    await db.shopping.bulkPut(merged);
+  });
+  return novos.length;
 }

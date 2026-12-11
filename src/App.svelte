@@ -6,7 +6,7 @@
   import Perfis from './routes/Perfis.svelte';
   import Hoje from './routes/Hoje.svelte';
   import Diario from './routes/Diario.svelte';
-  import Alimentos from './routes/Alimentos.svelte';
+  import Comida from './routes/Comida.svelte';
   import Dados from './routes/Dados.svelte';
   import Mais from './routes/Mais.svelte';
   import Exames from './routes/Exames.svelte';
@@ -51,7 +51,7 @@
     {#key session.profile.id}
       {#if current === '/hoje'}<Hoje />
       {:else if current === '/diario'}<Diario />
-      {:else if current === '/alimentos'}<Alimentos />
+      {:else if current === '/alimentos'}<Comida />
       {:else if current === '/dados'}<Dados />
       {:else if current === '/treinos'}<Treinos />
       {:else if current === '/exames'}<Exames />
