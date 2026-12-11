@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { session, fmt } from '../lib/session.svelte';
-  import { dailySeries, deleteMeasurement, getMeta, measurements, saveHealthImport, saveMeasurement, targetsHistory, weeklyPlan, type SeriesDay } from '../lib/repo';
+  import { dailySeries, deleteMeasurement, getMeta, setMeta, measurements, saveHealthImport, saveMeasurement, targetsHistory, weeklyPlan, type SeriesDay } from '../lib/repo';
   import { addDays, formatBR, today } from '../lib/core/dates';
   import { trendWeights } from '../lib/core/energy';
   import type { Measurement, WeeklyTarget } from '../lib/db';
@@ -9,11 +9,12 @@
   import Chart from '../lib/ui/Chart.svelte';
   import Corpo from './dados/Corpo.svelte';
   import Sono from './dados/Sono.svelte';
+  import Pressao from './dados/Pressao.svelte';
 
   const profile = session.profile!;
   const hoje = today();
   let dias = $state(90);
-  let secao = $state<'resumo' | 'corpo' | 'sono'>('resumo');
+  let secao = $state<'resumo' | 'corpo' | 'pressao' | 'sono'>('resumo');
   let serie = $state<SeriesDay[]>([]);
   let meds = $state<Measurement[]>([]);
   let metas = $state<WeeklyTarget[]>([]);
@@ -36,7 +37,7 @@
   let impErro = $state('');
   let tudo = $state(false);
 
-  function importar(ev: Event) {
+  async function importar(ev: Event) {
     const input = ev.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
@@ -51,14 +52,17 @@
       else if (m.type === 'error') { impErro = m.message; progresso = null; w.terminate(); }
       else {
         await saveHealthImport(profile.id, m);
+        await setMeta(profile.id, 'pressaoHealthImportadaEm', new Date().toISOString());
         // Dados novos: recalcula a meta da semana com o peso e o gasto atualizados.
         await weeklyPlan(profile, hoje, true);
-        impMsg = `${m.days.length} dias, ${m.workouts.length} treinos e ${m.routes.length} rotas importados (${m.records.toLocaleString('pt-BR')} registros lidos)${since ? ', a partir de ' + formatBR(since) : ''}. Você já pode apagar o arquivo de exportação.`;
+        impMsg = `${m.days.length} dias, ${m.workouts.length} treinos, ${m.routes.length} rotas e ${m.pressures.length} medidas de pressão importados (${m.records.toLocaleString('pt-BR')} registros lidos)${since ? ', a partir de ' + formatBR(since) : ''}. Você já pode apagar o arquivo de exportação.`;
         progresso = null; w.terminate(); input.value = '';
         await load();
       }
     };
-    w.postMessage({ file, since });
+    // Pressão: na primeira importação depois deste recurso, traz todo o histórico do Health.
+    const bpAll = !(await getMeta<string>(profile.id, 'pressaoHealthImportadaEm'));
+    w.postMessage({ file, since, bpAll });
   }
 
   // Medidas manuais
@@ -102,6 +106,7 @@
 <div class="seg">
   <button class:on={secao === 'resumo'} onclick={() => (secao = 'resumo')}>Resumo</button>
   <button class:on={secao === 'corpo'} onclick={() => (secao = 'corpo')}>Corpo</button>
+  <button class:on={secao === 'pressao'} onclick={() => (secao = 'pressao')}>Pressão</button>
   <button class:on={secao === 'sono'} onclick={() => (secao = 'sono')}>Sono</button>
 </div>
 
@@ -109,6 +114,8 @@
   <Corpo {serie} {meds} alturaCm={profile.alturaCm} />
 {:else if secao === 'sono'}
   <Sono {serie} />
+{:else if secao === 'pressao'}
+  <Pressao profileId={profile.id} from={addDays(hoje, -(dias - 1))} to={hoje} />
 {:else}
 <div class="card">
   <h2>Peso (kg)</h2>
@@ -130,7 +137,7 @@
 <p class="small muted">Treinos, atividade diária, VO₂ máx. e mobilidade ficam na aba <a href="#/treinos">Treinos</a>.</p>
 {/if}
 
-{#if secao !== 'sono'}
+{#if secao === 'resumo' || secao === 'corpo'}
 <form class="card" onsubmit={salvarMedida}>
   <h2>Medidas manuais</h2>
   <p class="small muted" style="margin-top:0">Circunferências uma vez por semana, de manhã, com fita de trava. Peso e gordura aqui só se não vierem do Apple Health.</p>

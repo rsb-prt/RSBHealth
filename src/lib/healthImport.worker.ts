@@ -1,13 +1,14 @@
 /// <reference lib="webworker" />
 import { Unzip, UnzipInflate } from 'fflate';
-import { HealthAggregator, fixZipName, matchRoutes, parseGpx, routeFileDate, routeKey, type DailyHealth, type HealthWorkout, type WorkoutRoute } from './core/healthParse';
+import { HealthAggregator, fixZipName, matchRoutes, parseGpx, routeFileDate, routeKey, type DailyHealth, type HealthBP, type HealthWorkout, type WorkoutRoute } from './core/healthParse';
 
 /**
  * Lê o export do Apple Health (ZIP ou export.xml) em pedaços, sem carregar o arquivo inteiro
  * na memória, e devolve os dias agregados, os treinos e as rotas GPS (já simplificadas).
  */
-export type WorkerIn = { file: File; since: string | null };
-export type ImportResult = { days: DailyHealth[]; workouts: HealthWorkout[]; routes: (WorkoutRoute & { workoutId: string })[]; records: number };
+/** bpAll: pressão ainda nunca importada neste perfil, então lê todo o histórico dela. */
+export type WorkerIn = { file: File; since: string | null; bpAll?: boolean };
+export type ImportResult = { days: DailyHealth[]; workouts: HealthWorkout[]; routes: (WorkoutRoute & { workoutId: string })[]; pressures: HealthBP[]; records: number };
 export type WorkerOut =
   | { type: 'progress'; read: number; total: number; records: number }
   | ({ type: 'done' } & ImportResult)
@@ -16,8 +17,8 @@ export type WorkerOut =
 const post = (m: WorkerOut) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
 
 self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
-  const { file, since } = ev.data;
-  const agg = new HealthAggregator({ since });
+  const { file, since, bpAll } = ev.data;
+  const agg = new HealthAggregator({ since, bpSince: bpAll ? null : since });
   const decoder = new TextDecoder();
   const routes = new Map<string, WorkoutRoute>();
   const isZip = /\.zip$/i.test(file.name) || file.type.includes('zip');
@@ -79,7 +80,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       const r = match.get(w.id);
       if (r) { w.hasRoute = true; out.push({ ...r, workoutId: w.id }); }
     }
-    post({ type: 'done', days, workouts: agg.workouts, routes: out, records: agg.records });
+    post({ type: 'done', days, workouts: agg.workouts, routes: out, pressures: agg.pressures(), records: agg.records });
   } catch (e) {
     post({ type: 'error', message: e instanceof Error ? e.message : String(e) });
   }

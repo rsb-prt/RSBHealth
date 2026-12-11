@@ -1,11 +1,11 @@
-import { db, uid, PROFILE_TABLES, type WorkoutLog, type HealthWorkoutRow, type RouteRow, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
+import { db, uid, PROFILE_TABLES, type BPRow, type WorkoutLog, type HealthWorkoutRow, type RouteRow, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
 import { addDays, ageOn, dateRange, today, weekStart, type ISODate } from './core/dates';
 import { effectiveStatus, type Food, type FoodPref, type FoodStatus } from './core/foods';
 import { scale, sum, type Nutrients } from './core/nutrients';
 import { calorieTarget, estimateTdee, trendWeights, type DayPoint, type TdeeEstimate } from './core/energy';
 import { macroTargets, DEFAULT_MACROS, type MacroTargets } from './core/macros';
 import { hashPassword, verifyPassword, encryptText, decryptText, type EncryptedFile } from './core/crypto';
-import type { DailyHealth, HealthWorkout, WorkoutRoute } from './core/healthParse';
+import type { DailyHealth, HealthBP, HealthWorkout, WorkoutRoute } from './core/healthParse';
 import type { ExamImportFile } from './core/exams';
 import type { RoutineBlock } from './core/ics';
 
@@ -115,8 +115,9 @@ export async function saveHealthDays(profileId: string, days: DailyHealth[]) {
 }
 
 /** Grava uma importação completa: dias, treinos e rotas. Os registros de exercícios do usuário não são tocados. */
-export async function saveHealthImport(profileId: string, r: { days: DailyHealth[]; workouts: HealthWorkout[]; routes: (WorkoutRoute & { workoutId: string })[] }) {
-  await db.transaction('rw', db.workouts, db.routes, async () => {
+export async function saveHealthImport(profileId: string, r: { days: DailyHealth[]; workouts: HealthWorkout[]; routes: (WorkoutRoute & { workoutId: string })[]; pressures?: HealthBP[] }) {
+  await db.transaction('rw', db.workouts, db.routes, db.bloodPressure, async () => {
+    await saveHealthPressures(profileId, r.pressures ?? []);
     const withRoute = new Set((await db.routes.where('profileId').equals(profileId).primaryKeys()).map((k) => k[1]));
     for (const x of r.routes) withRoute.add(x.workoutId);
     await db.workouts.bulkPut(r.workouts.map((w) => ({ ...w, profileId, hasRoute: withRoute.has(w.id) || undefined })));
@@ -134,6 +135,28 @@ export async function saveMeasurement(m: Omit<Measurement, 'id'> & { id?: string
 }
 
 export const deleteMeasurement = (id: string) => db.measurements.delete(id);
+
+/* ---------- Pressão arterial ---------- */
+
+export const pressuresBetween = (profileId: string, from: ISODate, to: ISODate) =>
+  db.bloodPressure.where('[profileId+data]').between([profileId, from], [profileId, to], true, true).toArray()
+    .then((xs) => xs.sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora)));
+
+export async function savePressure(r: Omit<BPRow, 'id' | 'fonte'> & { id?: string; fonte?: BPRow['fonte'] }): Promise<BPRow> {
+  const row: BPRow = { ...r, id: r.id ?? uid(), fonte: r.fonte ?? 'manual' };
+  await db.bloodPressure.put(row);
+  return row;
+}
+export const deletePressure = (id: string) => db.bloodPressure.delete(id);
+
+/**
+ * Medidas vindas do Health: o id é fixo pelo horário, então reimportar não duplica.
+ * Uma medida do Health que o usuário apagou volta na próxima importação completa (é o dado do Health).
+ */
+export async function saveHealthPressures(profileId: string, ps: HealthBP[]) {
+  if (!ps.length) return;
+  await db.bloodPressure.bulkPut(ps.map((p) => ({ id: p.id, profileId, data: p.data, hora: p.hora, sis: p.sis, dia: p.dia, fonte: 'health' as const, obs: p.source || undefined })));
+}
 
 /* ---------- Treinos ---------- */
 

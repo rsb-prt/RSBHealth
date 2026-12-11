@@ -167,7 +167,12 @@ const STAGE: Record<string, 'core' | 'deep' | 'rem' | 'asleep' | 'awake' | 'inbe
   HKCategoryValueSleepAnalysisAwake: 'awake',
   HKCategoryValueSleepAnalysisInBed: 'inbed'
 };
-const WANTED = new Set([...Object.keys(QUANTITY), SLEEP, APNEA]);
+const BP_SIS = Q + 'BloodPressureSystolic';
+const BP_DIA = Q + 'BloodPressureDiastolic';
+const WANTED = new Set([...Object.keys(QUANTITY), SLEEP, APNEA, BP_SIS, BP_DIA]);
+
+/** Medida de pressão do Health: sistólica e diastólica chegam como dois registros com o mesmo horário. */
+export interface HealthBP { id: string; data: ISODate; hora: string; sis: number; dia: number; source: string }
 
 /** "2024-03-01 07:12:00 -0300" -> milissegundos UTC */
 export function parseHealthDate(s: string): number {
@@ -234,9 +239,14 @@ export class HealthAggregator {
   private apnea = new Map<ISODate, number>();
   private rings = new Map<ISODate, Partial<DailyHealth>>();
   workouts: HealthWorkout[] = [];
+  private bp = new Map<string, Partial<HealthBP>>();
 
-  constructor(opts: { since?: ISODate | null } = {}) {
+  /** Pressão tem corte próprio: na primeira vez, o histórico inteiro, mesmo numa importação incremental. */
+  private bpSince: ISODate | null;
+
+  constructor(opts: { since?: ISODate | null; bpSince?: ISODate | null } = {}) {
     this.since = opts.since ?? null;
+    this.bpSince = opts.bpSince !== undefined ? opts.bpSince : this.since;
   }
 
   feed(chunk: string): void {
@@ -276,10 +286,22 @@ export class HealthAggregator {
     if (!type || !a.startDate) return;
     const isNight = type === SLEEP || type === APNEA || QUANTITY[type]?.kind === 'night';
     const date = isNight ? nightOf(a.endDate ?? a.startDate) : a.startDate.slice(0, 10);
-    if (this.since && date < this.since) return;
+    const isBP = type === BP_SIS || type === BP_DIA;
+    const since = isBP ? this.bpSince : this.since;
+    if (since && date < since) return;
     const source = a.sourceName ?? '';
     this.records++;
 
+    if (isBP) {
+      const v = parseFloat(a.value);
+      if (!Number.isFinite(v)) return;
+      // O mesmo par aparece dentro da Correlation e solto no XML: a chave (horário + fonte) evita duplicar.
+      const k = a.startDate + '|' + source;
+      const cur = this.bp.get(k) ?? { id: 'hk-' + parseHealthDate(a.startDate), data: date, hora: a.startDate.slice(11, 16), source };
+      if (type === BP_SIS) cur.sis = Math.round(v); else cur.dia = Math.round(v);
+      this.bp.set(k, cur);
+      return;
+    }
     if (type === APNEA) { this.apnea.set(date, (this.apnea.get(date) ?? 0) + 1); return; }
     if (type === SLEEP) {
       const stage = STAGE[a.value];
@@ -418,6 +440,11 @@ export class HealthAggregator {
     if (hum) w.humidityPct = round(hum.v > 100 ? hum.v / 100 : hum.v, 0);
     for (const k of Object.keys(w)) if ((w as any)[k] === undefined) delete (w as any)[k];
     this.workouts.push(w);
+  }
+
+  /** Medidas de pressão completas (com as duas), em ordem. */
+  pressures(): HealthBP[] {
+    return [...this.bp.values()].filter((x): x is HealthBP => x.sis != null && x.dia != null).sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora));
   }
 
   finish(): DailyHealth[] {
