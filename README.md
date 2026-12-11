@@ -18,7 +18,10 @@ Endereço: https://rsb-prt.github.io/RSBHealth/ (no iPhone: Safari › Compartil
 - **Rotina**: semana-modelo editável (treinos superior/inferior 4x, medições, exportação do Health) e arquivo `.ics` para o Calendário.
 - **Backup criptografado** (PBKDF2 + AES-GCM) para guardar ou passar para outro aparelho.
 
-Fase 2 (próxima): receitas, cardápio semanal, lista de compras, plano de treino com exercícios animados (free-exercise-db), sincronização criptografada pelo Google Drive, Google Agenda.
+## Fase 2
+
+- **Plano de treino**: equipamentos editáveis por perfil (casa e academia); catálogo com os 880 exercícios do free-exercise-db (duas fotos alternando como animação, filtros por músculo, tipo e equipamento); plano gerado pelo equipamento, dias por semana e minutos por sessão (superior/inferior 4x ou corpo inteiro), editável (trocar por alternativas do mesmo músculo, séries, repetições, descanso). Cada sessão do plano vira um registro em Treinos, com meta, sugestão de carga por progressão dupla e cronômetro de descanso. Os ~100 exercícios mais usados têm nome e instruções em português; os demais mantêm o texto original. Fotos ficam em cache após a primeira vez (ou pelo botão "Baixar fotos para usar offline").
+- Próximas: receitas, cardápio semanal e lista de compras; sincronização criptografada pelo Google Drive e Google Agenda.
 
 ## Desenvolvimento
 
@@ -39,6 +42,8 @@ Estrutura:
 O GitHub Actions roda testes e publica no GitHub Pages a cada push na `main`.
 
 ## Fontes de dados
+
+- free-exercise-db (https://github.com/yuhonas/free-exercise-db), Unlicense (domínio público). `node scripts/build-exercises.mjs` regera `src/data/exercises.json` a partir de um commit fixo; as traduções ficam em `src/data/exercisesPt.json`.
 
 - TACO — Tabela Brasileira de Composição de Alimentos, 4ª ed. revisada e ampliada. NEPA/UNICAMP, 2011. "É permitida a reprodução total ou parcial do material, desde que seja citada a fonte." Extraída via [taco-br-mcp](https://github.com/ianhudsonai/taco-br-mcp) (MIT).
 

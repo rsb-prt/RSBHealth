@@ -30,6 +30,12 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         // Fundo do mapa das rotas: guarda as áreas já vistas (sem baixar regiões inteiras, como pede o OSM).
         runtimeCaching: [
+          // Fotos dos exercícios (free-exercise-db, servidas pelo GitHub num commit fixo): ficam guardadas após a 1ª vez.
+          {
+            urlPattern: /^https:\/\/raw\.githubusercontent\.com\/yuhonas\/free-exercise-db\//,
+            handler: 'CacheFirst',
+            options: { cacheName: 'exercicios-fotos', expiration: { maxEntries: 1000 }, cacheableResponse: { statuses: [0, 200] } }
+          },
           {
             urlPattern: /^https:\/\/tile\.openstreetmap\.org\//,
             handler: 'CacheFirst',

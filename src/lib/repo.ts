@@ -1,4 +1,4 @@
-import { db, uid, PROFILE_TABLES, type BPRow, type WorkoutLog, type HealthWorkoutRow, type RouteRow, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
+import { db, uid, PROFILE_TABLES, type BPRow, type WorkoutLog, type ExerciseEntry, type ExerciseSet, type HealthWorkoutRow, type RouteRow, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
 import { addDays, ageOn, dateRange, today, weekStart, type ISODate } from './core/dates';
 import { effectiveStatus, type Food, type FoodPref, type FoodStatus } from './core/foods';
 import { scale, sum, type Nutrients } from './core/nutrients';
@@ -8,6 +8,8 @@ import { hashPassword, verifyPassword, encryptText, decryptText, type EncryptedF
 import type { DailyHealth, HealthBP, HealthWorkout, WorkoutRoute } from './core/healthParse';
 import type { ExamImportFile } from './core/exams';
 import type { RoutineBlock } from './core/ics';
+import { DEFAULT_EQUIPMENT, type EquipmentSets } from './core/exercises';
+import type { TrainingPlan } from './core/trainingPlan';
 
 /* ---------- Alimentos (banco compartilhado) ---------- */
 
@@ -361,4 +363,64 @@ export async function restoreBackup(file: EncryptedFile, senha: string): Promise
     for (const t of PROFILE_TABLES) await (db[t] as any).bulkPut(content.tabelas[t] ?? []);
   });
   return content.perfil;
+}
+
+/* ---------- Plano de treino e equipamentos ---------- */
+
+export async function getEquipment(profileId: string): Promise<EquipmentSets> {
+  return (await getMeta<EquipmentSets>(profileId, 'equipamentos')) ?? structuredClone(DEFAULT_EQUIPMENT);
+}
+export const setEquipment = (profileId: string, e: EquipmentSets) => setMeta(profileId, 'equipamentos', e);
+
+export const listPlans = async (profileId: string) =>
+  (await db.trainingPlans.where('profileId').equals(profileId).toArray()).sort((a, b) => Number(b.ativo) - Number(a.ativo) || b.criadoEm.localeCompare(a.criadoEm));
+export const getPlan = (id: string) => db.trainingPlans.get(id);
+export async function activePlan(profileId: string): Promise<TrainingPlan | undefined> {
+  return (await db.trainingPlans.where('profileId').equals(profileId).toArray()).find((p) => p.ativo);
+}
+
+/** Grava o plano; se ele for o ativo, os outros do perfil deixam de ser. */
+export async function savePlan(p: Omit<TrainingPlan, 'id' | 'criadoEm'> & { id?: string; criadoEm?: string }): Promise<TrainingPlan> {
+  const plan: TrainingPlan = { ...p, id: p.id ?? uid(), criadoEm: p.criadoEm ?? new Date().toISOString() };
+  await db.transaction('rw', db.trainingPlans, async () => {
+    if (plan.ativo) {
+      const outros = (await db.trainingPlans.where('profileId').equals(plan.profileId).toArray()).filter((x) => x.id !== plan.id && x.ativo);
+      await db.trainingPlans.bulkPut(outros.map((x) => ({ ...x, ativo: false })));
+    }
+    await db.trainingPlans.put(plan);
+  });
+  return plan;
+}
+export const deletePlan = (id: string) => db.trainingPlans.delete(id);
+
+/** Índice do último dia do plano feito (sessão mais recente com esse plano). */
+export async function lastPlanDay(profileId: string, planoId: string): Promise<number | null> {
+  const logs = await db.workoutLogs.where('[profileId+planoId]').equals([profileId, planoId]).toArray();
+  logs.sort((a, b) => b.data.localeCompare(a.data) || b.criadoEm.localeCompare(a.criadoEm));
+  return logs[0]?.planoDia ?? null;
+}
+
+/** Séries da última vez que o exercício foi feito (pelo id do catálogo ou, em registros antigos, pelo nome). */
+export async function lastSetsFor(profileId: string, ex: { exId?: string; nome: string }, excluirLogId?: string): Promise<{ data: ISODate; series: ExerciseSet[] } | null> {
+  const logs = (await db.workoutLogs.where('profileId').equals(profileId).toArray())
+    .filter((l) => l.id !== excluirLogId)
+    .sort((a, b) => b.data.localeCompare(a.data) || b.criadoEm.localeCompare(a.criadoEm));
+  for (const l of logs) {
+    const e = l.exercicios.find((x) => (ex.exId && x.exId === ex.exId) || x.nome === ex.nome);
+    if (e && e.series.length) return { data: l.data, series: e.series };
+  }
+  return null;
+}
+
+/** Cria a sessão de um dia do plano, com os exercícios e metas; as séries ficam em branco para preencher. */
+export async function startPlanSession(profileId: string, plan: TrainingPlan, dia: number, data: ISODate = today()): Promise<WorkoutLog> {
+  const d = plan.dias[dia];
+  const exercicios: ExerciseEntry[] = d.exercicios.map((e) => ({
+    nome: e.nome,
+    exId: e.exId,
+    obs: e.obs,
+    alvo: { series: e.series, repsMin: e.repsMin, repsMax: e.repsMax, segundos: e.segundos ?? null, descansoSeg: e.descansoSeg },
+    series: Array.from({ length: e.series }, () => ({ reps: null, kg: null, seg: null }))
+  }));
+  return saveWorkoutLog({ profileId, data, titulo: d.nome, exercicios, planoId: plan.id, planoDia: dia, esforco: null, duracaoMin: null });
 }

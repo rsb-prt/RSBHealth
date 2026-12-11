@@ -113,3 +113,28 @@ describe('repositório', () => {
     expect(await db.workoutLogs.count()).toBe(0);
   });
 });
+
+describe('plano de treino no banco', () => {
+  it('ativa um plano por vez, cria a sessão do dia e acha a última carga', async () => {
+    const a = await perfil('A');
+    expect((await repo.getEquipment(a.id)).casa).toContain('halteres');
+    const base = { profileId: a.id, nome: 'P', local: 'casa' as const, diasSemana: 2, minutos: 60, ativo: true,
+      dias: [{ nome: 'A', exercicios: [{ exId: 'Pullups', nome: 'Barra fixa pronada', series: 3, repsMin: 6, repsMax: 10, descansoSeg: 120 }] }, { nome: 'B', exercicios: [] }] };
+    const p1 = await repo.savePlan(base);
+    const p2 = await repo.savePlan({ ...base, nome: 'P2' });
+    expect((await repo.activePlan(a.id))!.id).toBe(p2.id);
+    expect((await repo.getPlan(p1.id))!.ativo).toBe(false);
+
+    const s = await repo.startPlanSession(a.id, p2, 0, '2026-12-10');
+    expect(s.exercicios[0]).toMatchObject({ exId: 'Pullups', alvo: { series: 3, repsMin: 6 } });
+    expect(s.exercicios[0].series).toHaveLength(3);
+    expect(await repo.lastPlanDay(a.id, p2.id)).toBe(0);
+
+    await repo.saveWorkoutLog({ ...s, exercicios: [{ ...s.exercicios[0], series: [{ reps: 8, kg: 5 }] }] });
+    const ult = await repo.lastSetsFor(a.id, { exId: 'Pullups', nome: 'x' });
+    expect(ult).toMatchObject({ data: '2026-12-10', series: [{ reps: 8, kg: 5 }] });
+
+    const backup = await repo.exportProfile(a.id);
+    expect(backup.tabelas.trainingPlans).toHaveLength(2);
+  });
+});

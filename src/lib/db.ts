@@ -9,6 +9,7 @@ import type { PasswordHash } from './core/crypto';
 import type { MacroSettings } from './core/macros';
 import type { Sex } from './core/energy';
 import type { BPReading } from './core/pressure';
+import type { TrainingPlan } from './core/trainingPlan';
 
 /**
  * Todo dado pessoal leva profileId. Só o banco de alimentos é compartilhado.
@@ -50,7 +51,10 @@ export interface HealthWorkoutRow extends HealthWorkout { profileId: string }
 export interface RouteRow extends WorkoutRoute { profileId: string; workoutId: string }
 
 export interface ExerciseSet { reps?: number | null; kg?: number | null; seg?: number | null }
-export interface ExerciseEntry { nome: string; series: ExerciseSet[]; obs?: string }
+/** Meta do plano copiada para a sessão (o histórico não muda se o plano mudar). */
+export interface ExerciseTarget { series: number; repsMin: number; repsMax: number; segundos?: number | null; descansoSeg: number }
+/** exId liga ao catálogo (free-exercise-db); entradas antigas ou livres só têm o nome. */
+export interface ExerciseEntry { nome: string; series: ExerciseSet[]; obs?: string; exId?: string; alvo?: ExerciseTarget }
 
 /**
  * Sessão registrada pelo usuário. Pode estar associada a um treino do Apple Health (workoutId)
@@ -62,6 +66,9 @@ export interface WorkoutLog {
   data: ISODate;
   workoutId?: string;
   titulo: string;
+  /** Sessão feita a partir de um plano: qual plano e qual dia (índice em plan.dias). */
+  planoId?: string;
+  planoDia?: number;
   exercicios: ExerciseEntry[];
   /** Percepção de esforço, 1 a 10. */
   esforco?: number | null;
@@ -119,6 +126,7 @@ export class HealthDB extends Dexie {
   routes!: Table<RouteRow, [string, string]>;
   workoutLogs!: Table<WorkoutLog, string>;
   bloodPressure!: Table<BPRow, string>;
+  trainingPlans!: Table<TrainingPlan, string>;
 
   constructor(name = 'rsbhealth') {
     super(name);
@@ -144,10 +152,14 @@ export class HealthDB extends Dexie {
     this.version(3).stores({
       bloodPressure: 'id, profileId, [profileId+data]'
     });
+    this.version(4).stores({
+      trainingPlans: 'id, profileId',
+      workoutLogs: 'id, profileId, [profileId+data], [profileId+workoutId], [profileId+planoId]'
+    });
   }
 }
 
-export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs', 'bloodPressure'] as const;
+export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs', 'bloodPressure', 'trainingPlans'] as const;
 
 export const db = new HealthDB();
 

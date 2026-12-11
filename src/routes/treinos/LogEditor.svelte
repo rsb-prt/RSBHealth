@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { router } from '../../lib/session.svelte';
-  import { deleteWorkoutLog, exerciseNames, lastWorkoutLog, logsBetween, saveWorkoutLog, workoutsBetween } from '../../lib/repo';
+  import { deleteWorkoutLog, exerciseNames, lastSetsFor, lastWorkoutLog, logsBetween, saveWorkoutLog, workoutsBetween } from '../../lib/repo';
+  import { suggestNext, type Suggestion } from '../../lib/core/trainingPlan';
+  import type { Exercise } from '../../lib/core/exercises';
+  import { loadCatalog } from '../../lib/exerciseCatalog';
+  import ExAnim from '../../lib/ui/ExAnim.svelte';
   import type { ExerciseEntry, HealthWorkoutRow, WorkoutLog } from '../../lib/db';
   import { today } from '../../lib/core/dates';
   import { localTime, workoutName } from '../../lib/core/workoutLabels';
@@ -13,7 +17,7 @@
    */
   let { profileId, workout = null, log = null }: { profileId: string; workout?: HealthWorkoutRow | null; log?: WorkoutLog | null } = $props();
 
-  // Sugestões para começar; o catálogo com animações chega com o plano de treino (fase 2).
+  // Sugestões rápidas; o catálogo traduzido também entra na lista.
   const BASE = ['Barra fixa', 'Barra fixa com elástico', 'Remada curvada com halteres', 'Remada unilateral no banco', 'Supino com halteres', 'Supino inclinado com halteres', 'Flexão de braço', 'Desenvolvimento com halteres', 'Elevação lateral', 'Rosca direta', 'Tríceps francês', 'Agachamento goblet', 'Agachamento búlgaro', 'Levantamento terra romeno', 'Afundo', 'Elevação pélvica', 'Panturrilha em pé', 'Prancha', 'Abdominal no banco declinado', 'Elevação de pernas na barra'];
 
   // Valores iniciais: o editor é recriado (via {#key}) quando muda o treino ou a sessão.
@@ -30,6 +34,49 @@
   let livres = $state<HealthWorkoutRow[]>([]);
   let msg = $state('');
   let atual = $state<WorkoutLog | null>(init);
+  let porId = $state<Map<string, Exercise>>(new Map());
+  let porNome = new Map<string, Exercise>();
+  /** Sugestão de carga/repetições por exercício (progressão dupla sobre a última vez). */
+  let sugestoes = $state<(Suggestion & { ultima?: string })[]>([]);
+  let timer = $state<{ fim: number; resta: number } | null>(null);
+  let tick: ReturnType<typeof setInterval> | undefined;
+
+  async function sugerir() {
+    sugestoes = await Promise.all(
+      exercicios.map(async (e) => {
+        if (!e.nome) return { kg: null, reps: null, seg: null, motivo: '' };
+        const prev = await lastSetsFor(profileId, { exId: e.exId, nome: e.nome }, atual?.id);
+        const alvo = e.alvo ?? { repsMin: 8, repsMax: 12, segundos: null };
+        const s = suggestNext(alvo, prev?.series);
+        return { ...s, ultima: prev ? prev.series.map((x) => [x.reps, x.kg ? x.kg + 'kg' : '', x.seg ? x.seg + 's' : ''].filter((v) => v != null && v !== '').join('×')).join(' · ') : undefined };
+      })
+    );
+  }
+  function usarSugestao(i: number) {
+    const s = sugestoes[i];
+    if (!s) return;
+    for (const set of exercicios[i].series) {
+      if (set.reps == null && s.reps != null) set.reps = s.reps;
+      if (set.kg == null && s.kg != null) set.kg = s.kg;
+      if (set.seg == null && s.seg != null) set.seg = s.seg;
+    }
+  }
+  /** Liga ao catálogo quando o nome digitado é o de um exercício conhecido. */
+  function ligar(e: ExerciseEntry) {
+    const x = porNome.get(e.nome.trim().toLowerCase());
+    e.exId = x?.id;
+    sugerir();
+  }
+  function descanso(seg: number) {
+    clearInterval(tick);
+    timer = { fim: Date.now() + seg * 1000, resta: seg };
+    tick = setInterval(() => {
+      if (!timer) return clearInterval(tick);
+      timer.resta = Math.max(0, Math.round((timer.fim - Date.now()) / 1000));
+      if (timer.resta === 0) { clearInterval(tick); navigator.vibrate?.(300); setTimeout(() => (timer = null), 3000); }
+    }, 500);
+  }
+  $effect(() => () => clearInterval(tick));
 
   async function loadLivres() {
     if (workout) return;
@@ -39,14 +86,18 @@
   }
   onMount(async () => {
     const usados = await exerciseNames(profileId);
-    nomes = [...usados, ...BASE.filter((b) => !usados.includes(b))];
-    await loadLivres();
+    const cat = await loadCatalog();
+    porId = cat.porId;
+    porNome = new Map(cat.lista.map((x) => [x.nome.toLowerCase(), x]));
+    const traduzidos = cat.lista.filter((x) => x.traduzido).map((x) => x.nome);
+    nomes = [...new Set([...usados, ...BASE, ...traduzidos])];
+    await Promise.all([loadLivres(), sugerir()]);
   });
 
   const volume = $derived(exercicios.reduce((a, e) => a + e.series.reduce((b, s) => b + (s.reps ?? 0) * (s.kg ?? 0), 0), 0));
   const totalSeries = $derived(exercicios.reduce((a, e) => a + e.series.length, 0));
 
-  function addEx() { exercicios.push({ nome: '', series: [{ reps: null, kg: null }] }); }
+  function addEx() { exercicios.push({ nome: '', series: [{ reps: null, kg: null }] }); sugestoes.push({ kg: null, reps: null, seg: null, motivo: '' }); }
   function addSerie(e: ExerciseEntry) {
     const last = e.series.at(-1);
     e.series.push({ reps: last?.reps ?? null, kg: last?.kg ?? null, seg: last?.seg ?? null });
@@ -55,6 +106,7 @@
     const prev = await lastWorkoutLog(profileId, titulo, data);
     if (!prev || prev.id === atual?.id) { msg = 'Nenhuma sessão anterior com exercícios.'; return; }
     exercicios = structuredClone($state.snapshot(prev.exercicios));
+    sugerir();
     msg = `Copiado de ${prev.titulo} (${prev.data.split('-').reverse().join('/')}). Ajuste cargas e repetições.`;
   }
 
@@ -62,7 +114,7 @@
     const ex = $state.snapshot(exercicios)
       .filter((e) => e.nome.trim())
       .map((e) => ({ ...e, nome: e.nome.trim(), series: e.series.filter((s) => s.reps != null || s.kg != null || s.seg != null) }));
-    const saved = await saveWorkoutLog({ id: atual?.id, criadoEm: atual?.criadoEm, profileId, data, workoutId: workoutId || undefined, titulo: titulo.trim() || 'Treino', exercicios: ex, esforco, duracaoMin: workoutId ? null : duracaoMin, obs: obs.trim() || undefined });
+    const saved = await saveWorkoutLog({ id: atual?.id, criadoEm: atual?.criadoEm, planoId: atual?.planoId, planoDia: atual?.planoDia, profileId, data, workoutId: workoutId || undefined, titulo: titulo.trim() || 'Treino', exercicios: ex, esforco, duracaoMin: workoutId ? null : duracaoMin, obs: obs.trim() || undefined });
     msg = 'Salvo.';
     const novo = !atual;
     atual = saved;
@@ -99,20 +151,34 @@
 
   <datalist id="exercicios">{#each nomes as n}<option value={n}></option>{/each}</datalist>
   {#each exercicios as e, i}
+    {@const x = e.exId ? porId.get(e.exId) : undefined}
+    {@const sg = sugestoes[i]}
     <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:10px">
-      <div class="row">
-        <input class="grow" style="width:auto" list="exercicios" bind:value={e.nome} placeholder="Exercício" />
-        <button type="button" class="link" aria-label="Remover exercício" onclick={() => exercicios.splice(i, 1)}>✕</button>
+      <div class="row" style="flex-wrap:nowrap">
+        {#if x}<a href={'#/treinos/ex/' + encodeURIComponent(x.id)} aria-label={'Ver ' + x.nome}><ExAnim ex={x} size={64} /></a>{/if}
+        <input class="grow" style="width:auto" list="exercicios" bind:value={e.nome} placeholder="Exercício" onchange={() => ligar(e)} />
+        <button type="button" class="link" aria-label="Remover exercício" onclick={() => { exercicios.splice(i, 1); sugestoes.splice(i, 1); }}>✕</button>
       </div>
+      {#if e.alvo || sg?.motivo}
+        <p class="small muted" style="margin:6px 0 0">
+          {#if e.alvo}Meta: {e.alvo.series} × {e.alvo.segundos ? e.alvo.segundos + ' s' : e.alvo.repsMin + '–' + e.alvo.repsMax} · descanso {e.alvo.descansoSeg} s.{/if}
+          {#if sg?.ultima}Última vez: {sg.ultima}.{/if}
+          {#if sg?.motivo}<br />Sugestão: {[sg.reps != null ? sg.reps + ' rep' : '', sg.kg != null ? sg.kg + ' kg' : '', sg.seg != null ? sg.seg + ' s' : ''].filter(Boolean).join(' × ')}. {sg.motivo}{/if}
+        </p>
+        <div class="row" style="gap:4px">
+          {#if sg && (sg.reps != null || sg.kg != null || sg.seg != null)}<button type="button" class="link" onclick={() => usarSugestao(i)}>Preencher com a sugestão</button>{/if}
+          {#if e.alvo}<button type="button" class="link" onclick={() => descanso(e.alvo!.descansoSeg)}>⏱ Descanso {e.alvo.descansoSeg} s</button>{/if}
+        </div>
+      {/if}
       <table style="margin-top:6px">
         <thead><tr><th>Série</th><th class="num">Reps</th><th class="num">Carga (kg)</th><th class="num">Tempo (s)</th><th></th></tr></thead>
         <tbody>
           {#each e.series as s, j}
             <tr>
               <td>{j + 1}</td>
-              <td><input type="number" min="0" inputmode="numeric" bind:value={s.reps} /></td>
-              <td><input type="number" min="0" step="0.5" inputmode="decimal" bind:value={s.kg} /></td>
-              <td><input type="number" min="0" inputmode="numeric" bind:value={s.seg} /></td>
+              <td><input type="number" min="0" inputmode="numeric" bind:value={s.reps} placeholder={sg?.reps != null ? String(sg.reps) : ''} /></td>
+              <td><input type="number" min="0" step="0.5" inputmode="decimal" bind:value={s.kg} placeholder={sg?.kg != null ? String(sg.kg) : ''} /></td>
+              <td><input type="number" min="0" inputmode="numeric" bind:value={s.seg} placeholder={sg?.seg != null ? String(sg.seg) : ''} /></td>
               <td><button type="button" class="link" aria-label="Remover série" onclick={() => e.series.splice(j, 1)}>✕</button></td>
             </tr>
           {/each}
@@ -134,3 +200,13 @@
   </div>
   {#if msg}<p class="small" style="color:var(--ok)">{msg}</p>{/if}
 </div>
+{#if timer}
+  <div class="timer" role="status">
+    {timer.resta > 0 ? `Descanso: ${Math.floor(timer.resta / 60)}:${String(timer.resta % 60).padStart(2, '0')}` : 'Próxima série!'}
+    <button type="button" class="link" style="color:#fff" onclick={() => { clearInterval(tick); timer = null; }}>✕</button>
+  </div>
+{/if}
+
+<style>
+  .timer { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 76px); background: var(--accent); color: #fff; padding: 10px 16px; border-radius: 99px; font-weight: 600; font-variant-numeric: tabular-nums; box-shadow: 0 4px 12px rgba(0,0,0,.25); display: flex; gap: 8px; align-items: center; z-index: 20; }
+</style>
