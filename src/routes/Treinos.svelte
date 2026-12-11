@@ -8,13 +8,19 @@
   import Chart from '../lib/ui/Chart.svelte';
   import WorkoutDetail from './treinos/WorkoutDetail.svelte';
   import LogEditor from './treinos/LogEditor.svelte';
+  import Plano from './treinos/Plano.svelte';
+  import PlanoEditor from './treinos/PlanoEditor.svelte';
+  import Equipamentos from './treinos/Equipamentos.svelte';
+  import Catalogo from './treinos/Catalogo.svelte';
+  import Exercicio from './treinos/Exercicio.svelte';
 
   const profile = session.profile!;
   const hoje = today();
   const parts = $derived(router.path.split('/').slice(2)); // ['w', id] | ['s', id] | ['nova']
 
   let dias = $state(30);
-  let aba = $state<'treinos' | 'atividade' | 'mobilidade'>('treinos');
+  let aba = $state<'plano' | 'treinos' | 'atividade' | 'mobilidade'>((sessionStorage.getItem('abaTreinos') as 'plano') ?? 'plano');
+  $effect(() => sessionStorage.setItem('abaTreinos', aba));
   let serie = $state<SeriesDay[]>([]);
   let workouts = $state<HealthWorkoutRow[]>([]);
   let logs = $state<WorkoutLog[]>([]);
@@ -73,21 +79,38 @@
       {#if log && log.profileId === profile.id}<LogEditor profileId={profile.id} {log} />{:else}<p class="error">Sessão não encontrada.</p>{/if}
     {/await}
   {/key}
+{:else if parts[0] === 'plano' && parts[1]}
+  {#key parts[1]}<PlanoEditor profileId={profile.id} id={parts[1]} />{/key}
+{:else if parts[0] === 'equipamentos'}
+  <Equipamentos profileId={profile.id} />
+{:else if parts[0] === 'catalogo'}
+  <Catalogo profileId={profile.id} />
+{:else if parts[0] === 'ex' && parts[1]}
+  {#key parts[1]}<Exercicio profileId={profile.id} id={decodeURIComponent(parts[1])} />{/key}
 {:else if parts[0] === 'nova'}
   <p><a href="#/treinos">‹ Treinos</a></p>
   <LogEditor profileId={profile.id} />
 {:else}
   <h1>Treinos e atividade</h1>
   <div class="seg">
+    <button class:on={aba === 'plano'} onclick={() => (aba = 'plano')}>Plano</button>
     <button class:on={aba === 'treinos'} onclick={() => (aba = 'treinos')}>Treinos</button>
     <button class:on={aba === 'atividade'} onclick={() => (aba = 'atividade')}>Atividade</button>
     <button class:on={aba === 'mobilidade'} onclick={() => (aba = 'mobilidade')}>Mobilidade</button>
   </div>
-  <div class="tabs">
-    {#each [7, 30, 90, 180, 365] as d}<button class:on={dias === d} onclick={() => { dias = d; load(); }}>{d} dias</button>{/each}
-  </div>
+  {#if aba !== 'plano'}
+    <div class="tabs">
+      {#each [7, 30, 90, 180, 365] as d}<button class:on={dias === d} onclick={() => { dias = d; load(); }}>{d} dias</button>{/each}
+    </div>
+  {/if}
 
-  {#if aba === 'treinos'}
+  {#if aba === 'plano'}
+    <Plano profileId={profile.id} />
+    <div class="row" style="margin-bottom:12px">
+      <a class="btn" href="#/treinos/equipamentos">Equipamentos</a>
+      <a class="btn" href="#/treinos/catalogo">Catálogo de exercícios</a>
+    </div>
+  {:else if aba === 'treinos'}
     <div class="card">
       <div class="kv">
         <div><div class="k">Sessões</div><div class="v">{resumo.n}</div></div>
