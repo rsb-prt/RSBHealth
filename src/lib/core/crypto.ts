@@ -76,3 +76,32 @@ export async function decryptText(file: EncryptedFile, password: string): Promis
     throw new Error('Senha incorreta ou arquivo corrompido.');
   }
 }
+
+/* ---------- Chave de sincronização (guardada só neste aparelho, não exportável) ---------- */
+
+export interface SyncKey { key: CryptoKey; salt: string; iter: number }
+
+/** Deriva a chave a partir da senha de sincronização. Com o mesmo sal, todos os aparelhos chegam à mesma chave. */
+export async function deriveSyncKey(password: string, salt?: string, iter = ITER): Promise<SyncKey> {
+  const s = salt ? unb64(salt) : random(16);
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: s, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return { key, salt: b64(s), iter };
+}
+
+/** Mesmo formato do backup: o arquivo do Drive também abre em "Restaurar backup" com a senha. */
+export async function encryptWithKey(plain: string, k: SyncKey): Promise<EncryptedFile> {
+  const iv = random(12);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k.key, new TextEncoder().encode(plain));
+  return { formato: 'rsbhealth-backup', versao: 1, kdf: { nome: 'PBKDF2-SHA256', iter: k.iter, salt: k.salt }, iv: b64(iv), dados: b64(ct) };
+}
+
+export async function decryptWithKey(file: EncryptedFile, k: SyncKey): Promise<string> {
+  if (file.kdf.salt !== k.salt || file.kdf.iter !== k.iter) throw new Error('A senha de sincronização mudou em outro aparelho. Digite-a de novo.');
+  try {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(file.iv) }, k.key, unb64(file.dados));
+    return new TextDecoder().decode(pt);
+  } catch {
+    throw new Error('Não foi possível abrir o arquivo do Drive com esta chave.');
+  }
+}

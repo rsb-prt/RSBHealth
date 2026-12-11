@@ -2,6 +2,7 @@
   import { session } from '../lib/session.svelte';
   import { checkPassword, createProfile, defaultProfile } from '../lib/repo';
   import RestoreBackup from '../lib/ui/RestoreBackup.svelte';
+  import RestoreDrive from '../lib/ui/RestoreDrive.svelte';
   import type { Profile } from '../lib/db';
   import ProfileForm from './ProfileForm.svelte';
 
@@ -80,6 +81,7 @@
     <p class="small muted">Restaure um perfil a partir do arquivo de backup criptografado.</p>
     <RestoreBackup onrestored={restaurado} />
   </div>
+  <RestoreDrive onRestored={restaurado} />
 {:else}
   <div class="card">
     <h2>Quem está usando?</h2>

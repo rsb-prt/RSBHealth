@@ -13,6 +13,7 @@ import type { TrainingPlan } from './core/trainingPlan';
 import type { Recipe } from './core/recipes';
 import type { WeekMenu } from './core/menuPlan';
 import type { ShoppingItem } from './core/shopping';
+import type { SyncKey } from './core/crypto';
 
 /**
  * Todo dado pessoal leva profileId. Alimentos, receitas e lista de compras são compartilhados
@@ -134,6 +135,8 @@ export class HealthDB extends Dexie {
   recipes!: Table<Recipe, string>;
   menus!: Table<WeekMenu, [string, string]>;
   shopping!: Table<ShoppingItem, string>;
+  /** Só deste aparelho (nunca entra em backup nem sincronização): chaves de sincronização etc. */
+  local!: Table<{ key: string; value: unknown }, string>;
 
   constructor(name = 'rsbhealth') {
     super(name);
@@ -168,12 +171,38 @@ export class HealthDB extends Dexie {
       menus: '[profileId+semana], profileId',
       shopping: 'id'
     });
+    this.version(6).stores({ local: 'key' });
   }
 }
 
 export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs', 'bloodPressure', 'trainingPlans', 'menus'] as const;
 
 export const db = new HealthDB();
+
+/**
+ * Hora da última alteração de dados (qualquer perfil ou dado da casa), para a sincronização saber
+ * se há algo a enviar. Fica em memória e no localStorage do aparelho.
+ */
+let alteradoEm = Number(globalThis.localStorage?.getItem('alteradoEm') ?? 0);
+let flush: ReturnType<typeof setTimeout> | undefined;
+export const changedAt = () => alteradoEm;
+function marcar() {
+  alteradoEm = Date.now();
+  if (!globalThis.localStorage || flush) return;
+  flush = setTimeout(() => { flush = undefined; localStorage.setItem('alteradoEm', String(alteradoEm)); }, 500);
+}
+for (const t of [...PROFILE_TABLES, 'profiles', 'foods', 'recipes', 'shopping'] as const) {
+  const tbl = db[t] as Table<any, any>;
+  tbl.hook('creating', marcar);
+  tbl.hook('updating', marcar);
+  tbl.hook('deleting', marcar);
+}
+
+export async function getLocal<T>(key: string): Promise<T | undefined> {
+  return (await db.local.get(key))?.value as T | undefined;
+}
+export const setLocal = (key: string, value: unknown) => db.local.put({ key, value });
+export type { SyncKey };
 
 export function uid(): string {
   return crypto.randomUUID();
