@@ -8,6 +8,7 @@ import type { RoutineBlock } from './core/ics';
 import type { PasswordHash } from './core/crypto';
 import type { MacroSettings } from './core/macros';
 import type { Sex } from './core/energy';
+import type { BPReading } from './core/pressure';
 
 /**
  * Todo dado pessoal leva profileId. Só o banco de alimentos é compartilhado.
@@ -96,6 +97,9 @@ export interface WeeklyTarget {
   criadoEm: string;
 }
 
+/** Pressão arterial: uma linha por medida. As do Health têm id estável ("hk-" + horário) para reimportar sem duplicar. */
+export interface BPRow extends BPReading { profileId: string }
+
 export interface Meta { profileId: string; key: string; value: unknown }
 
 export class HealthDB extends Dexie {
@@ -114,6 +118,7 @@ export class HealthDB extends Dexie {
   workouts!: Table<HealthWorkoutRow, [string, string]>;
   routes!: Table<RouteRow, [string, string]>;
   workoutLogs!: Table<WorkoutLog, string>;
+  bloodPressure!: Table<BPRow, string>;
 
   constructor(name = 'rsbhealth') {
     super(name);
@@ -136,10 +141,13 @@ export class HealthDB extends Dexie {
       routes: '[profileId+workoutId], profileId',
       workoutLogs: 'id, profileId, [profileId+data], [profileId+workoutId]'
     });
+    this.version(3).stores({
+      bloodPressure: 'id, profileId, [profileId+data]'
+    });
   }
 }
 
-export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs'] as const;
+export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs', 'bloodPressure'] as const;
 
 export const db = new HealthDB();
 

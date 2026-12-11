@@ -64,6 +64,23 @@ describe('repositório', () => {
     expect((await repo.measurements(p.id))[0].cinturaCm).toBe(92);
   });
 
+  it('pressão: por perfil, reimportação do Health sem duplicar e no backup', async () => {
+    const a = await perfil('A'), b = await perfil('B');
+    await repo.savePressure({ profileId: a.id, data: '2026-12-10', hora: '07:00', sis: 122, dia: 80, pulso: 62 });
+    const hk = [{ id: 'hk-1', data: '2026-12-11', hora: '07:05', sis: 128, dia: 83, source: 'Omron' }];
+    await repo.saveHealthImport(a.id, { days: [], workouts: [], routes: [], pressures: hk });
+    await repo.saveHealthImport(a.id, { days: [], workouts: [], routes: [], pressures: hk });
+    const xs = await repo.pressuresBetween(a.id, '2026-12-01', '2026-12-31');
+    expect(xs.map((x) => x.sis)).toEqual([122, 128]);
+    expect(xs[1].fonte).toBe('health');
+    expect(await repo.pressuresBetween(b.id, '2026-12-01', '2026-12-31')).toHaveLength(0);
+    const enc = await repo.encryptedBackup(a.id, 'senha-forte');
+    await repo.deleteProfile(a.id);
+    expect(await repo.pressuresBetween(a.id, '2026-12-01', '2026-12-31')).toHaveLength(0);
+    await repo.restoreBackup(enc, 'senha-forte');
+    expect(await repo.pressuresBetween(a.id, '2026-12-01', '2026-12-31')).toHaveLength(2);
+  });
+
   it('importa exames sem duplicar', async () => {
     const p = await perfil();
     const f = { versao: 1, indicadores: [{ id: 'hb', nome: 'Hemoglobina', grupo: 'Hemograma', unidade: 'g/dL', ref_min: 13, ref_max: 17, ref_texto: '13 a 17' }], resultados: [{ indicador: 'hb', data: '2025-01-01', valor: 15 }] };
