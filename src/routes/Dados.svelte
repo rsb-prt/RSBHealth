@@ -7,6 +7,7 @@
   import type { Measurement, WeeklyTarget } from '../lib/db';
   import type { WorkerOut } from '../lib/healthImport.worker';
   import Chart from '../lib/ui/Chart.svelte';
+  import MeasureHelp from '../lib/ui/MeasureHelp.svelte';
   import Corpo from './dados/Corpo.svelte';
   import Sono from './dados/Sono.svelte';
   import Pressao from './dados/Pressao.svelte';
@@ -70,13 +71,15 @@
   async function salvarMedida(e: Event) {
     e.preventDefault();
     const m = $state.snapshot(nova);
-    const temValor = ['pesoKg', 'gorduraPct', 'cinturaCm', 'abdomenCm', 'bracoCm', 'coxaCm'].some((k) => (m as any)[k] != null && (m as any)[k] !== '');
+    const temValor = ['pesoKg', 'gorduraPct', 'peitoralCm', 'cinturaCm', 'abdomenCm', 'bracoCm', 'bracoEsqCm', 'coxaCm', 'coxaEsqCm'].some((k) => (m as any)[k] != null && (m as any)[k] !== '');
     if (!temValor) return;
     await saveMeasurement({ ...m, profileId: profile.id, data: m.data ?? hoje } as Measurement);
     if (m.pesoKg != null || m.gorduraPct != null) await weeklyPlan(profile, hoje, true);
     nova = { data: hoje };
     await load();
   }
+  /** Direito / esquerdo numa célula só. */
+  const par = (d?: number, e?: number) => (d == null && e == null ? '—' : `${fmt(d, 1)} / ${fmt(e, 1)}`);
 </script>
 
 <h1>Dados</h1>
@@ -140,29 +143,32 @@
 {#if secao === 'resumo' || secao === 'corpo'}
 <form class="card" onsubmit={salvarMedida}>
   <h2>Medidas manuais</h2>
-  <p class="small muted" style="margin-top:0">Circunferências uma vez por semana, de manhã, com fita de trava. Peso e gordura aqui só se não vierem do Apple Health.</p>
-  <div class="grid3">
-    <label>Data<input type="date" bind:value={nova.data} /></label>
-    <label>Cintura (cm)<input type="number" step="0.1" bind:value={nova.cinturaCm} /></label>
-    <label>Abdômen (cm)<input type="number" step="0.1" bind:value={nova.abdomenCm} /></label>
-    <label>Braço (cm)<input type="number" step="0.1" bind:value={nova.bracoCm} /></label>
-    <label>Coxa (cm)<input type="number" step="0.1" bind:value={nova.coxaCm} /></label>
-    <label>Peso (kg)<input type="number" step="0.1" bind:value={nova.pesoKg} /></label>
-    <label>Gordura (%)<input type="number" step="0.1" bind:value={nova.gorduraPct} /></label>
+  <p class="small muted" style="margin-top:0">Circunferências uma vez por semana, de manhã, com fita de trava. Toque no <strong>?</strong> de cada campo para ver como medir. Peso e gordura aqui só se não vierem do Apple Health.</p>
+  <div class="medidas">
+    <label><span class="rot">Data<MeasureHelp campo="data" /></span><input type="date" bind:value={nova.data} /></label>
+    <label><span class="rot">Peitoral (cm)<MeasureHelp campo="peitoral" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.peitoralCm} /></label>
+    <label><span class="rot">Cintura (cm)<MeasureHelp campo="cintura" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.cinturaCm} /></label>
+    <label><span class="rot">Abdômen (cm)<MeasureHelp campo="abdomen" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.abdomenCm} /></label>
+    <label><span class="rot">Braço direito (cm)<MeasureHelp campo="braco" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.bracoCm} /></label>
+    <label><span class="rot">Braço esquerdo (cm)<MeasureHelp campo="bracoEsq" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.bracoEsqCm} /></label>
+    <label><span class="rot">Coxa direita (cm)<MeasureHelp campo="coxa" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.coxaCm} /></label>
+    <label><span class="rot">Coxa esquerda (cm)<MeasureHelp campo="coxaEsq" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.coxaEsqCm} /></label>
+    <label><span class="rot">Peso (kg)<MeasureHelp campo="peso" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.pesoKg} /></label>
+    <label><span class="rot">Gordura (%)<MeasureHelp campo="gordura" /></span><input type="number" step="0.1" inputmode="decimal" bind:value={nova.gorduraPct} /></label>
   </div>
   <button class="primary" style="margin-top:10px">Salvar medida</button>
   {#if meds.length}
-    <table style="margin-top:12px">
-      <thead><tr><th>Data</th><th class="num">Cintura</th><th class="num">Abdômen</th><th class="num">Braço</th><th class="num">Coxa</th><th class="num">Peso</th><th></th></tr></thead>
+    <div class="rolagem"><table style="margin-top:12px">
+      <thead><tr><th>Data</th><th class="num">Peitoral</th><th class="num">Cintura</th><th class="num">Abdômen</th><th class="num">Braço D/E</th><th class="num">Coxa D/E</th><th class="num">Peso</th><th></th></tr></thead>
       <tbody>
         {#each meds.slice(0, 20) as m (m.id)}
           <tr>
-            <td>{formatBR(m.data)}</td><td class="num">{fmt(m.cinturaCm, 1)}</td><td class="num">{fmt(m.abdomenCm, 1)}</td><td class="num">{fmt(m.bracoCm, 1)}</td><td class="num">{fmt(m.coxaCm, 1)}</td><td class="num">{fmt(m.pesoKg, 1)}</td>
+            <td>{formatBR(m.data)}</td><td class="num">{fmt(m.peitoralCm, 1)}</td><td class="num">{fmt(m.cinturaCm, 1)}</td><td class="num">{fmt(m.abdomenCm, 1)}</td><td class="num">{par(m.bracoCm, m.bracoEsqCm)}</td><td class="num">{par(m.coxaCm, m.coxaEsqCm)}</td><td class="num">{fmt(m.pesoKg, 1)}</td>
             <td><button type="button" class="link" onclick={async () => { await deleteMeasurement(m.id); load(); }} aria-label="Apagar">✕</button></td>
           </tr>
         {/each}
       </tbody>
-    </table>
+    </table></div>
   {/if}
 </form>
 {/if}
@@ -180,3 +186,10 @@
     </table>
   </div>
 {/if}
+
+<style>
+  .medidas { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .rot { display: inline-flex; align-items: center; }
+  .rolagem { overflow-x: auto; }
+  .rolagem td.num, .rolagem th.num { white-space: nowrap; }
+</style>
