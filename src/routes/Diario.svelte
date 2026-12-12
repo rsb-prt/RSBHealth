@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { session, fmt } from '../lib/session.svelte';
-  import { activeFoods, addLog, allFoods, dayMeta, deleteLog, logsOn, setDayComplete, setFoodStatus, updateLogGrams, weeklyPlan, type DayPlan } from '../lib/repo';
+  import { activeFoods, getMenu, logPlannedMeal, addLog, allFoods, dayMeta, deleteLog, logsOn, setDayComplete, setFoodStatus, updateLogGrams, weeklyPlan, type DayPlan } from '../lib/repo';
   import { MEALS, type FoodLog, type Meal } from '../lib/db';
-  import { addDays, formatBR, today, weekday, WEEKDAYS } from '../lib/core/dates';
+  import { addDays, formatBR, today, weekday, weekStart, WEEKDAYS } from '../lib/core/dates';
+  import type { MenuMeal } from '../lib/core/menuPlan';
   import { matches, type Food } from '../lib/core/foods';
   import { scale, sum } from '../lib/core/nutrients';
   import Progress from '../lib/ui/Progress.svelte';
@@ -15,6 +16,7 @@
   let plan = $state<DayPlan | null>(null);
   let ativos = $state<Food[]>([]);
   let todos = $state<Food[]>([]);
+  let previsto = $state<MenuMeal[]>([]);
 
   // Formulário de adição
   let refeicao = $state<Meal>(guessMeal());
@@ -32,7 +34,9 @@
     logs = await logsOn(profile.id, data);
     completo = (await dayMeta(profile.id, data))?.completo ?? false;
     plan = await weeklyPlan(profile, data);
+    previsto = (await getMenu(profile.id, weekStart(data)))?.dias.find((d) => d.data === data)?.refeicoes.filter((r) => r.itens.length) ?? [];
   }
+  async function registrarPrevisto(m: Meal) { await logPlannedMeal(profile.id, data, m); await load(); }
 
   onMount(async () => {
     ativos = await activeFoods(profile.id);
@@ -134,6 +138,21 @@
     {:else}<button type="button" class="link" onclick={() => (catalogo = false)}>Só a minha lista</button>{/if}
   {/if}
 </form>
+
+{#if previsto.some((p) => !logs.some((l) => l.refeicao === p.refeicao))}
+  <div class="card">
+    <h2>Do cardápio</h2>
+    <ul class="list">
+      {#each previsto.filter((p) => !logs.some((l) => l.refeicao === p.refeicao)) as p}
+        <li class="row between" style="flex-wrap:nowrap">
+          <span class="small grow"><strong>{p.refeicao}</strong><br /><span class="muted">{p.itens.map((i) => `${i.nome.split(',')[0]} ${i.gramas} g`).join(' · ')}</span></span>
+          <button type="button" onclick={() => registrarPrevisto(p.refeicao as Meal)}>Registrar</button>
+        </li>
+      {/each}
+    </ul>
+    <p class="small muted" style="margin-bottom:0">Registra como previsto; depois ajuste as gramas pela balança.</p>
+  </div>
+{/if}
 
 {#each MEALS as m}
   {@const itens = logs.filter((l) => l.refeicao === m)}

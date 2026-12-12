@@ -138,3 +138,42 @@ describe('plano de treino no banco', () => {
     expect(backup.tabelas.trainingPlans).toHaveLength(2);
   });
 });
+
+describe('receitas, cardápio e compras', () => {
+  it('receita vira alimento, cardápio é gerado e a lista soma dois perfis', async () => {
+    await repo.ensureFoodsSeeded();
+    const a = await perfil('A'), b = await perfil('B');
+    const all = await repo.allFoods();
+    const pick = (s: string) => all.find((f) => f.nome.startsWith(s))!;
+    const nomes = ['Frango, peito, sem pele, grelhado', 'Ovo, de galinha, inteiro, cozido', 'Brócolis, cozido', 'Alface, crespa, crua', 'Azeite, de oliva', 'Arroz, integral, cozido'];
+    for (const p of [a, b]) for (const n of nomes) await repo.setFoodStatus(p.id, pick(n).id, 'ativo');
+
+    const r = await repo.saveRecipe({ nome: 'Omelete', refeicoes: ['Jantar'], porcoes: 2, preparo: '', ativa: true, ingredientes: [{ foodId: pick('Ovo, de galinha, inteiro, cozido').id, nome: 'ovo', gramas: 200 }] });
+    expect((await repo.activeFoods(a.id)).some((f) => f.id === 'receita-' + r.id)).toBe(true);
+
+    const semana = '2026-12-14';
+    const { menu } = await repo.generateWeekMenu(a, semana);
+    expect(menu!.dias).toHaveLength(7);
+    await repo.generateWeekMenu(b, semana);
+    expect(await repo.logPlannedMeal(a.id, semana, 'Almoço')).toBeGreaterThan(0);
+
+    await repo.addManualItem('Café', '500 g');
+    const n = await repo.buildShopping(semana, [a.id, b.id]);
+    const lista = await repo.shoppingList();
+    expect(lista.length).toBe(n + 1);
+    expect(lista.find((i) => i.foodId === pick('Ovo, de galinha, inteiro, cozido').id)!.perfis!.length).toBe(2);
+
+    const bk = await repo.exportProfile(a.id);
+    expect(bk.receitas).toHaveLength(1);
+    expect(bk.tabelas.menus).toHaveLength(1);
+    await repo.deleteRecipe(r.id);
+    expect(await db.foods.get('receita-' + r.id)).toBeUndefined();
+  });
+
+  it('avisa o que falta para montar o cardápio', async () => {
+    const a = await perfil('A');
+    const r = await repo.generateWeekMenu(a, '2026-12-14');
+    expect(r.menu).toBeNull();
+    expect(r.faltam).toContain('proteínas');
+  });
+});

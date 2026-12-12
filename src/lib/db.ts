@@ -10,9 +10,13 @@ import type { MacroSettings } from './core/macros';
 import type { Sex } from './core/energy';
 import type { BPReading } from './core/pressure';
 import type { TrainingPlan } from './core/trainingPlan';
+import type { Recipe } from './core/recipes';
+import type { WeekMenu } from './core/menuPlan';
+import type { ShoppingItem } from './core/shopping';
 
 /**
- * Todo dado pessoal leva profileId. Só o banco de alimentos é compartilhado.
+ * Todo dado pessoal leva profileId. Alimentos, receitas e lista de compras são compartilhados
+ * (a casa toda); se um dia houver contas, eles ganham um id de grupo/casa.
  * O resto do app usa repo.ts e não conversa direto com o IndexedDB.
  */
 export interface Profile {
@@ -127,6 +131,9 @@ export class HealthDB extends Dexie {
   workoutLogs!: Table<WorkoutLog, string>;
   bloodPressure!: Table<BPRow, string>;
   trainingPlans!: Table<TrainingPlan, string>;
+  recipes!: Table<Recipe, string>;
+  menus!: Table<WeekMenu, [string, string]>;
+  shopping!: Table<ShoppingItem, string>;
 
   constructor(name = 'rsbhealth') {
     super(name);
@@ -156,10 +163,15 @@ export class HealthDB extends Dexie {
       trainingPlans: 'id, profileId',
       workoutLogs: 'id, profileId, [profileId+data], [profileId+workoutId], [profileId+planoId]'
     });
+    this.version(5).stores({
+      recipes: 'id',
+      menus: '[profileId+semana], profileId',
+      shopping: 'id'
+    });
   }
 }
 
-export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs', 'bloodPressure', 'trainingPlans'] as const;
+export const PROFILE_TABLES = ['foodPrefs', 'logs', 'health', 'dayMeta', 'measurements', 'targets', 'examIndicators', 'examResults', 'routine', 'meta', 'workouts', 'routes', 'workoutLogs', 'bloodPressure', 'trainingPlans', 'menus'] as const;
 
 export const db = new HealthDB();
 
