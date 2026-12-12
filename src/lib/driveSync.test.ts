@@ -59,7 +59,7 @@ describe('sincronização pelo Drive (Drive simulado)', () => {
     // Aparelho novo: banco vazio, traz do Drive com a senha.
     await db.delete(); await db.open(); mem.clear();
     const lista = await sync.remoteProfiles();
-    expect(lista[0].appProperties.perfil).toBe('Ricardo');
+    expect(lista[0].appProperties?.perfil).toBe('Ricardo');
     const r = await sync.restoreFromDrive(lista[0].id, 'senha-forte-123');
     expect((await repo.measurements(r.id))).toHaveLength(3);
     expect(await sync.syncNow(r)).toBe('nada');
