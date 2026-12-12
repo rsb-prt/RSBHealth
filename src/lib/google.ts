@@ -9,7 +9,7 @@ export const SCOPES = {
 };
 
 /** ID público do cliente OAuth (não é segredo). Pode ser trocado em Ajustes › Google. */
-const CLIENT_ID_PADRAO = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? '';
+const CLIENT_ID_PADRAO = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? '71814571617-2nab6frgvmacu7u6a9e2m9191sbsk2km.apps.googleusercontent.com';
 export const clientId = () => localStorage.getItem('googleClientId') || CLIENT_ID_PADRAO;
 export const setClientId = (id: string) => (id ? localStorage.setItem('googleClientId', id.trim()) : localStorage.removeItem('googleClientId'));
 
