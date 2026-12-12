@@ -92,8 +92,13 @@ export interface Measurement {
   gorduraPct?: number;
   cinturaCm?: number;
   abdomenCm?: number;
+  peitoralCm?: number;
+  /** Braço direito (antes do campo do braço esquerdo existir, era só "braço"). */
   bracoCm?: number;
+  bracoEsqCm?: number;
+  /** Coxa direita (antes do campo da coxa esquerda existir, era só "coxa"). */
   coxaCm?: number;
+  coxaEsqCm?: number;
   obs?: string;
 }
 
