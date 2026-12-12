@@ -13,6 +13,8 @@
   import Rotina from './routes/Rotina.svelte';
   import Ajustes from './routes/Ajustes.svelte';
   import Treinos from './routes/Treinos.svelte';
+  import Google from './routes/Google.svelte';
+  import { autoSync } from './lib/driveSync';
 
   let ready = $state(false);
   let erro = $state('');
@@ -36,8 +38,14 @@
     { path: '/dados', label: 'Dados', icon: 'M4 20V10M10 20V4M16 20v-7M22 20H2' },
     { path: '/mais', label: 'Mais', icon: 'M5 12h.01M12 12h.01M19 12h.01' }
   ];
+  // Sincroniza em silêncio ao sair do app (se já houver permissão do Google nesta sessão).
+  onMount(() => {
+    const f = () => { if (document.visibilityState === 'hidden' && session.profile) autoSync(session.profile); };
+    document.addEventListener('visibilitychange', f);
+    return () => document.removeEventListener('visibilitychange', f);
+  });
   const current = $derived('/' + router.path.split('/')[1]);
-  const active = (p: string) => current === p || (p === '/mais' && ['/exames', '/rotina', '/ajustes'].includes(current));
+  const active = (p: string) => current === p || (p === '/mais' && ['/exames', '/rotina', '/ajustes', '/google'].includes(current));
 </script>
 
 {#if !ready}
@@ -57,6 +65,7 @@
       {:else if current === '/exames'}<Exames />
       {:else if current === '/rotina'}<Rotina />
       {:else if current === '/ajustes'}<Ajustes />
+      {:else if current === '/google'}<Google />
       {:else}<Mais />
       {/if}
     {/key}

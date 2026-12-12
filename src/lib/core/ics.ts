@@ -111,3 +111,19 @@ export function overlaps(blocks: RoutineBlock[]): [RoutineBlock, RoutineBlock, n
     }
   return out;
 }
+
+/** Evento recorrente da API do Google Agenda para um bloco da rotina (mesmas regras do .ics). */
+export function blockToGoogleEvent(b: RoutineBlock, from: ISODate, timeZone: string) {
+  const dias = [...b.dias].sort((a, c) => a - c);
+  let first = from;
+  for (let i = 0; i < 7 && !dias.includes(weekday(first)); i++) first = addDays(first, 1);
+  const end = addMinutes(b.inicio, b.duracaoMin);
+  return {
+    summary: b.titulo,
+    start: { dateTime: `${first}T${b.inicio}:00`, timeZone },
+    end: { dateTime: `${addDays(first, end.dayShift)}T${end.time}:00`, timeZone },
+    recurrence: [`RRULE:FREQ=WEEKLY;BYDAY=${dias.map((d) => BYDAY[d]).join(',')}`],
+    reminders: b.alarmeMin != null ? { useDefault: false, overrides: [{ method: 'popup', minutes: b.alarmeMin }] } : { useDefault: false },
+    extendedProperties: { private: { rsbBlock: b.id } }
+  };
+}

@@ -362,7 +362,11 @@ export async function encryptedBackup(profileId: string, senha: string): Promise
 
 /** Restaura um perfil do backup, substituindo os dados desse perfil neste aparelho. */
 export async function restoreBackup(file: EncryptedFile, senha: string): Promise<Profile> {
-  const content = JSON.parse(await decryptText(file, senha)) as BackupContent;
+  return applyContent(JSON.parse(await decryptText(file, senha)) as BackupContent);
+}
+
+/** Grava o conteúdo de um backup (ou da sincronização), substituindo os dados desse perfil neste aparelho. */
+export async function applyContent(content: BackupContent): Promise<Profile> {
   if (content.app !== 'rsbhealth') throw new Error('Backup de outro app.');
   const pid = content.perfil.id;
   await db.transaction('rw', [db.profiles, db.foods, db.recipes, db.shopping, ...PROFILE_TABLES.map((t) => db[t])], async () => {
