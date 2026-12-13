@@ -26,7 +26,7 @@
   const grupos = $derived(['Todos', ...new Set(foods.map((f) => grupoSimples(f.grupo)))]);
   const filtrados = $derived(foods.filter((f) => (grupo === 'Todos' || grupoSimples(f.grupo) === grupo) && matches(f, busca)));
   const minha = $derived(filtrados.filter((f) => { const s = status(f); return s === 'ativo' || s === 'pausado'; }));
-  const catalogo = $derived(filtrados.filter((f) => status(f) !== 'excluido').slice(0, 150));
+  const catalogo = $derived(filtrados.filter((f) => status(f) !== 'excluido'));
   const excluidos = $derived(foods.filter((f) => status(f) === 'excluido'));
 
   async function set(f: Food, s: FoodStatus | null, ate?: string) {
@@ -89,8 +89,8 @@
   </div>
 {:else if aba === 'escolher'}
   <div class="card">
-    <p class="small muted" style="margin-top:0">Marque os alimentos que você come. Tabela TACO (NEPA/Unicamp, 4ª ed.), valores por 100 g.{filtrados.length > 150 ? ' Mostrando 150 de ' + filtrados.length + '; refine a busca.' : ''}</p>
-    <ul class="list">
+    <p class="small muted" style="margin-top:0">Marque os alimentos que você come. Tabela TACO (NEPA/Unicamp, 4ª ed.), valores por 100 g. {catalogo.length} alimentos{busca || grupo !== 'Todos' ? ' com esse filtro' : ''}.</p>
+    <ul class="list longa">
       {#each catalogo as f (f.id)}
         {@const s = status(f)}
         <li class="row">
@@ -127,3 +127,8 @@
     <button class="primary" style="margin-top:10px">Salvar</button>
   </form>
 {/if}
+
+<style>
+  /* Lista longa (~600 itens): o navegador só desenha o que está na tela. */
+  .longa li { content-visibility: auto; contain-intrinsic-size: auto 52px; }
+</style>
