@@ -11,6 +11,8 @@ import type { RoutineBlock } from './core/ics';
 import { DEFAULT_EQUIPMENT, type EquipmentSets } from './core/exercises';
 import type { TrainingPlan } from './core/trainingPlan';
 import { recipeAsFood, recipeFoodId, type Recipe } from './core/recipes';
+import { driFor, evaluate, type DriResult } from './core/dri';
+import type { Candidate } from './core/suggest';
 import { generateMenu, missingRoles, ROLE_PT, type WeekMenu } from './core/menuPlan';
 import { aggregateMenus, mergeShopping, type ShoppingItem } from './core/shopping';
 
@@ -303,6 +305,60 @@ export async function totalsOn(profileId: string, data: ISODate): Promise<Nutrie
 /** Todos os nutrientes do dia, com a cobertura (quanto do que foi comido tem dado de cada um). */
 export async function fullTotalsOn(profileId: string, data: ISODate): Promise<{ total: Nutrients; cob: Coverage }> {
   return sumKnown((await logsOn(profileId, data)).map((l) => ({ n: l.n, gramas: l.gramas, cob: l.cob })));
+}
+
+/* ---------- Nutrientes x DRI ---------- */
+
+export interface NutrientReport {
+  de: ISODate; ate: ISODate;
+  /** Dias usados na média. */
+  dias: ISODate[];
+  /** true se a média usa só dias marcados como completos. */
+  soCompletos: boolean;
+  media: Nutrients;
+  cob: Coverage;
+  idade: number;
+  peso: number | null;
+  /** null para menores de 14 anos (sem tabela no app). */
+  resultados: DriResult[] | null;
+  logs: FoodLog[];
+}
+
+/**
+ * Média diária dos últimos `janela` dias comparada com as DRIs do perfil.
+ * Usa os dias marcados como completos; se não houver, os dias com registro antes de hoje.
+ */
+export async function nutrientReport(profile: Profile, janela = 14, on: ISODate = today()): Promise<NutrientReport> {
+  const de = addDays(on, -(janela - 1));
+  const [logs, metas] = await Promise.all([
+    db.logs.where('[profileId+data]').between([profile.id, de], [profile.id, on], true, true).toArray(),
+    db.dayMeta.where('[profileId+date]').between([profile.id, de], [profile.id, on], true, true).toArray()
+  ]);
+  const comRegistro = new Set(logs.map((l) => l.data));
+  let dias = metas.filter((m) => m.completo && comRegistro.has(m.date)).map((m) => m.date).sort();
+  const soCompletos = dias.length > 0;
+  if (!soCompletos) dias = [...comRegistro].filter((d) => d < on).sort();
+  const usados = logs.filter((l) => dias.includes(l.data));
+  const { total, cob } = sumKnown(usados.map((l) => ({ n: l.n, gramas: l.gramas, cob: l.cob })));
+  const media = {} as Nutrients;
+  for (const k of NUTRIENT_KEYS) media[k] = total[k] == null || !dias.length ? null : total[k]! / dias.length;
+  const idade = ageOn(profile.nascimento, on);
+  const plan = await weeklyPlan(profile, on);
+  const refs = driFor({ sexo: profile.sexo, idade, pesoKg: plan.peso, kcal: media.kcal || plan.target.kcal });
+  return { de, ate: on, dias, soCompletos, media, cob, idade, peso: plan.peso, resultados: refs && dias.length ? evaluate(refs, media, cob) : null, logs: usados };
+}
+
+/** Onde procurar sugestões: lista do perfil, receitas da casa e o resto do banco (menos os excluídos). */
+export async function suggestionPool(profileId: string, on: ISODate = today()): Promise<Candidate[]> {
+  const [foods, prefs] = await Promise.all([db.foods.toArray(), foodPrefs(profileId)]);
+  const pref = new Map(prefs.map((p) => [p.foodId, p]));
+  const out: Candidate[] = [];
+  for (const f of foods) {
+    const st = effectiveStatus(pref.get(f.id), on);
+    if (st === 'excluido' || st === 'pausado') continue;
+    out.push({ food: f, origem: f.fonte === 'Receita' ? 'receita' : st === 'ativo' ? 'lista' : 'catalogo' });
+  }
+  return out;
 }
 
 /* ---------- Exames ---------- */

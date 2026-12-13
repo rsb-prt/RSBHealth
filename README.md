@@ -31,6 +31,12 @@ Endereço: https://rsb-prt.github.io/RSBHealth/ (no iPhone: Safari › Compartil
 - O rótulo segue a tabela da RDC 429/2020 e tem uma seção opcional com vitaminas e minerais (serve para suplementos).
 - Ao abrir a versão nova, o aparelho regrava a TACO, recalcula as receitas e completa os registros antigos do diário só com as chaves que faltavam.
 
+## Nutrientes x DRI (Alimentos › Nutrientes)
+
+- Média diária dos últimos 7, 14 ou 30 dias (só os dias marcados como completos; sem nenhum, os dias com registro) comparada com as DRIs da IOM/National Academies para o sexo e a idade do perfil (14 anos ou mais, não gestantes): RDA ou AI como alvo, UL só quando vale para a dieta toda, sódio pelo CDRR de 2.300 mg, saturada < 10% e trans < 1% da energia. EPA + DHA usa a referência de 250 mg da EFSA. Proteína pela RDA de 0,8 g/kg; carboidrato não é julgado (o plano é low carb).
+- Status: em falta (< 70% do alvo), abaixo (70–100%), ok, em excesso (acima do UL ou limite) e sem dados (menos de 60% do que foi comido tem o nutriente). Sódio baixo não é julgado, porque o sal do preparo não entra nos registros.
+- Para cada falta, sugestões em três grupos: da lista do perfil, receitas da casa e outros alimentos (com botão para pôr na lista). Ordena pelo que uma porção típica traz por caloria, exige pelo menos 15% da meta na porção e evita alimentos ricos no que já está em excesso; temperos, frituras, doces e carnes cruas ficam de fora. Para cada excesso, os alimentos que mais pesaram no período.
+
 ## Desenvolvimento
 
 ```bash

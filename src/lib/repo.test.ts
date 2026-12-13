@@ -40,6 +40,26 @@ describe('repositório', () => {
     expect((await db.logs.get('l1'))!.n.vitD).toBe(99);
   });
 
+  it('relatório de nutrientes usa os dias completos', async () => {
+    await repo.ensureFoodsSeeded();
+    const p = await perfil();
+    const atum = (await db.foods.get('taco-277'))!, arroz = (await db.foods.get('taco-3'))!;
+    for (const d of ['2026-12-10', '2026-12-11']) {
+      await repo.addLog(p.id, d, 'Almoço', atum, 100);
+      await repo.addLog(p.id, d, 'Almoço', arroz, 200);
+      await repo.setDayComplete(p.id, d, true);
+    }
+    await repo.addLog(p.id, '2026-12-12', 'Almoço', arroz, 50); // incompleto: fica fora
+    const r = await repo.nutrientReport(p, 14, '2026-12-13');
+    expect(r.dias).toEqual(['2026-12-10', '2026-12-11']);
+    expect(r.soCompletos).toBe(true);
+    expect(r.media.kcal).toBeCloseTo(166 + 256, 0);
+    expect(r.resultados!.find((x) => x.key === 'se')!.valor).toBeGreaterThan(50);
+    expect(r.resultados!.find((x) => x.key === 'iodo')!.status).toBe('semdado');
+    const pool = await repo.suggestionPool(p.id);
+    expect(pool.find((c) => c.food.id === 'taco-277')!.origem).toBe('catalogo');
+  });
+
   it('separa dados por perfil e gera rotina inicial', async () => {
     await repo.ensureFoodsSeeded();
     const a = await perfil('A'), b = await perfil('B');
