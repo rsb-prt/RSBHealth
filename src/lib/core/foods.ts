@@ -1,5 +1,5 @@
 import type { ISODate } from './dates';
-import type { Nutrients } from './nutrients';
+import type { Coverage, NutrientKey, Nutrients } from './nutrients';
 
 /** Alimento do banco compartilhado (TACO ou rótulo digitado). Valores por 100 g. */
 export interface Food {
@@ -9,6 +9,10 @@ export interface Food {
   fonte: 'TACO' | 'Rótulo' | 'Manual' | 'Receita';
   porcaoPadrao?: number; // g
   per100: Nutrients;
+  /** Receitas: fração do peso dos ingredientes com dado de cada nutriente (ausente = 1). */
+  cob?: Coverage;
+  /** TACO: nutrientes completados por um alimento equivalente da USDA SR28. */
+  usda?: { ndb: string; nome: string; chaves: NutrientKey[] };
 }
 
 /** Estado do alimento na lista de cada perfil. */
@@ -63,4 +67,18 @@ export const GRUPO_SIMPLES: Record<string, string> = {
 
 export function grupoSimples(grupo: string): string {
   return GRUPO_SIMPLES[grupo] ?? grupo;
+}
+
+/** Linha de src/data/taco.json (gerado por scripts/build-nutrients.mjs). */
+export interface TacoRow { taco: number; nome: string; grupo: string; n: Partial<Nutrients>; usda?: string; usdaNome?: string; usdaChaves?: NutrientKey[] }
+
+export function tacoToFood(t: TacoRow): Food {
+  return {
+    id: 'taco-' + t.taco,
+    nome: t.nome,
+    grupo: t.grupo,
+    fonte: 'TACO',
+    per100: { kcal: null, prot: null, gord: null, carb: null, ...t.n },
+    ...(t.usda ? { usda: { ndb: t.usda, nome: t.usdaNome!, chaves: t.usdaChaves ?? [] } } : {})
+  };
 }

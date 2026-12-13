@@ -19,6 +19,27 @@ describe('repositório', () => {
     expect(await repo.ensureFoodsSeeded()).toBeGreaterThan(500);
   });
 
+  it('atualiza a TACO antiga e completa registros e receitas', async () => {
+    // Aparelho com a TACO da fase 1 (12 nutrientes) e um registro antigo.
+    await db.foods.put({ id: 'taco-277', nome: 'Atum, conserva em óleo', grupo: 'Pescados e frutos do mar', fonte: 'TACO', per100: { kcal: 166, prot: 26.2, gord: 6, carb: 0, fibra: null, ca: 7, mg: 29, fe: 1.2, na: 362, k: 280, zn: 0.6, vitc: null } });
+    const p = await perfil();
+    await db.logs.put({ id: 'l1', profileId: p.id, data: '2026-12-01', refeicao: 'Almoço', foodId: 'taco-277', nome: 'Atum', gramas: 100, n: { kcal: 160, prot: 26, gord: 6, carb: 0, fibra: null, ca: 7, mg: 29, fe: 1.2, na: 362, k: 280, zn: 0.6, vitc: null } });
+    const r = await repo.saveRecipe({ nome: 'Atum', refeicoes: ['Almoço'], porcoes: 1, ingredientes: [{ foodId: 'taco-277', nome: 'Atum', gramas: 100 }], preparo: '', ativa: true });
+    expect((await db.foods.get('receita-' + r.id))!.per100.vitD ?? null).toBeNull();
+    await repo.ensureFoodsSeeded();
+    const log = (await db.logs.get('l1'))!;
+    expect(log.n.kcal).toBe(160); // o que já existia não muda
+    expect(log.n.vitD).toBeGreaterThan(1); // o que faltava foi completado
+    expect((await db.foods.get('receita-' + r.id))!.per100.vitD).toBeGreaterThan(1);
+    const { total, cob } = await repo.fullTotalsOn(p.id, '2026-12-01');
+    expect(total.b12).toBeGreaterThan(1);
+    expect(cob.b12).toBe(1);
+    // Segunda vez não refaz.
+    await db.logs.update('l1', { 'n.vitD': 99 } as any);
+    await repo.ensureFoodsSeeded();
+    expect((await db.logs.get('l1'))!.n.vitD).toBe(99);
+  });
+
   it('separa dados por perfil e gera rotina inicial', async () => {
     await repo.ensureFoodsSeeded();
     const a = await perfil('A'), b = await perfil('B');

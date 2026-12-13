@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { ISODate } from './core/dates';
 import type { Food, FoodPref } from './core/foods';
-import type { Nutrients } from './core/nutrients';
+import type { Coverage, Nutrients } from './core/nutrients';
 import type { DailyHealth, HealthWorkout, WorkoutRoute } from './core/healthParse';
 import type { ExamIndicator, ExamResult } from './core/exams';
 import type { RoutineBlock } from './core/ics';
@@ -47,6 +47,8 @@ export interface FoodLog {
   nome: string;
   gramas: number;
   n: Nutrients;
+  /** Receita com ingrediente sem dado: fração conhecida de cada nutriente. */
+  cob?: Coverage;
 }
 
 export interface HealthDay extends DailyHealth { profileId: string }
