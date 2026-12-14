@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { router } from '../../lib/session.svelte';
+  import { router, session } from '../../lib/session.svelte';
   import { activePlan, listPlans, getEquipment, lastPlanDay, logsBetween, savePlan, startPlanSession } from '../../lib/repo';
   import { estimateMinutes, generatePlan, nextDayIndex, type TrainingPlan } from '../../lib/core/trainingPlan';
   import type { Exercise } from '../../lib/core/exercises';
@@ -38,7 +38,7 @@
 
   async function gerar() {
     const [{ lista }, eq] = await Promise.all([loadCatalog(), getEquipment(profileId)]);
-    const g = generatePlan(lista, { equipamentos: eq[local], diasSemana, minutos, local });
+    const g = generatePlan(lista, { equipamentos: eq[local], diasSemana, minutos, local, sexo: session.profile?.sexo });
     const novo = await savePlan({ ...g, profileId, ativo: true });
     router.go('/treinos/plano/' + novo.id);
   }
@@ -103,7 +103,12 @@
         <label>Dias por semana<select bind:value={diasSemana}>{#each [2, 3, 4, 5] as n}<option value={n}>{n}</option>{/each}</select></label>
         <label>Minutos por sessão<input type="number" min="30" max="120" step="5" bind:value={minutos} /></label>
       </div>
-      <p class="small muted">{diasSemana <= 3 ? 'Corpo inteiro em todos os dias.' : diasSemana === 4 ? 'Superior e inferior, cada um 2 vezes por semana.' : 'Superior/inferior mais um dia de corpo inteiro.'}</p>
+      {#if session.profile?.sexo === 'F'}
+        <p class="small muted">{diasSemana <= 3 ? 'Corpo inteiro em todos os dias, com elevação pélvica e glúteos em todas as sessões.' : diasSemana === 4 ? 'Inferior e superior, cada um 2 vezes por semana, com ênfase em glúteos e posteriores.' : 'Inferior/superior mais um dia só de glúteos.'}</p>
+        <p class="small muted">Perfil feminino: repetições um pouco mais altas e descansos mais curtos (mulheres recuperam mais rápido entre séries), barra com elástico de auxílio e passos de carga de 1 kg nos membros superiores. Os exercícios aparecem com ilustração feminina.</p>
+      {:else}
+        <p class="small muted">{diasSemana <= 3 ? 'Corpo inteiro em todos os dias.' : diasSemana === 4 ? 'Superior e inferior, cada um 2 vezes por semana.' : 'Superior/inferior mais um dia de corpo inteiro.'}</p>
+      {/if}
       <div class="row">
         <button class="primary" type="button" onclick={gerar}>Gerar e abrir para revisar</button>
         {#if plano}<button type="button" onclick={() => (gerando = false)}>Cancelar</button>{/if}

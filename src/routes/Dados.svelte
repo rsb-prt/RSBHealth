@@ -123,7 +123,7 @@
 </div>
 
 {#if secao === 'corpo'}
-  <Corpo {serie} {meds} alturaCm={profile.alturaCm} />
+  <Corpo {serie} {meds} alturaCm={profile.alturaCm} sexo={profile.sexo} />
 {:else if secao === 'sono'}
   <Sono {serie} />
 {:else if secao === 'pressao'}

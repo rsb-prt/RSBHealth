@@ -2,7 +2,7 @@ import { db, uid, PROFILE_TABLES, type BPRow, type WorkoutLog, type ExerciseEntr
 import { addDays, ageOn, dateRange, today, weekStart, type ISODate } from './core/dates';
 import { effectiveStatus, tacoToFood, type TacoRow, type Food, type FoodPref, type FoodStatus } from './core/foods';
 import { NUTRIENT_KEYS, scale, sum, sumKnown, type Coverage, type Nutrients } from './core/nutrients';
-import { calorieTarget, estimateTdee, trendWeights, type DayPoint, type TdeeEstimate } from './core/energy';
+import { calorieTarget, estimateTdee, pesoPadrao, trendWeights, type DayPoint, type TdeeEstimate } from './core/energy';
 import { macroTargets, DEFAULT_MACROS, type MacroTargets } from './core/macros';
 import { hashPassword, verifyPassword, encryptText, decryptText, type EncryptedFile } from './core/crypto';
 import type { DailyHealth, HealthBP, HealthWorkout, WorkoutRoute } from './core/healthParse';
@@ -306,11 +306,11 @@ export async function weeklyPlan(profile: Profile, on: ISODate = today(), force 
   let target = await db.targets.get([profile.id, semana]);
   if (!target || force) {
     const prev = await db.targets.get([profile.id, addDays(semana, -7)]);
-    const t = calorieTarget({ tdee: estimate.tdee, bmr: estimate.bmr, weight: peso ?? 80, sex: profile.sexo, ratePctPerWeek: profile.ritmoPct, previous: prev?.kcal ?? null });
+    const t = calorieTarget({ tdee: estimate.tdee, bmr: estimate.bmr, weight: peso ?? pesoPadrao(profile.sexo), sex: profile.sexo, ratePctPerWeek: profile.ritmoPct, previous: prev?.kcal ?? null });
     target = { profileId: profile.id, semana, kcal: t.kcal, tdee: estimate.tdee, metodo: estimate.method, bmr: estimate.bmr, pesoTendencia: peso, limitadoPor: t.limitedBy, criadoEm: new Date().toISOString() };
     await db.targets.put(target);
   }
-  return { target, estimate, macros: macroTargets(target.kcal, peso ?? 80, profile.macros), peso };
+  return { target, estimate, macros: macroTargets(target.kcal, peso ?? pesoPadrao(profile.sexo), profile.macros), peso };
 }
 
 export const targetsHistory = (profileId: string) => db.targets.where('profileId').equals(profileId).sortBy('semana');
@@ -534,7 +534,7 @@ export async function startPlanSession(profileId: string, plan: TrainingPlan, di
     nome: e.nome,
     exId: e.exId,
     obs: e.obs,
-    alvo: { series: e.series, repsMin: e.repsMin, repsMax: e.repsMax, segundos: e.segundos ?? null, descansoSeg: e.descansoSeg },
+    alvo: { series: e.series, repsMin: e.repsMin, repsMax: e.repsMax, segundos: e.segundos ?? null, descansoSeg: e.descansoSeg, incrementoKg: e.incrementoKg },
     series: Array.from({ length: e.series }, () => ({ reps: null, kg: null, seg: null }))
   }));
   return saveWorkoutLog({ profileId, data, titulo: d.nome, exercicios, planoId: plan.id, planoDia: dia, esforco: null, duracaoMin: null });

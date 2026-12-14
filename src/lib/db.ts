@@ -59,7 +59,7 @@ export interface RouteRow extends WorkoutRoute { profileId: string; workoutId: s
 
 export interface ExerciseSet { reps?: number | null; kg?: number | null; seg?: number | null }
 /** Meta do plano copiada para a sessão (o histórico não muda se o plano mudar). */
-export interface ExerciseTarget { series: number; repsMin: number; repsMax: number; segundos?: number | null; descansoSeg: number }
+export interface ExerciseTarget { series: number; repsMin: number; repsMax: number; segundos?: number | null; descansoSeg: number; incrementoKg?: number }
 /** exId liga ao catálogo (free-exercise-db); entradas antigas ou livres só têm o nome. */
 export interface ExerciseEntry { nome: string; series: ExerciseSet[]; obs?: string; exId?: string; alvo?: ExerciseTarget }
 
