@@ -11,6 +11,15 @@ export interface MacroSettings {
 
 export const DEFAULT_MACROS: MacroSettings = { protPerKg: 2.0, carbG: 100, fatMinPerKg: 0.6 };
 
+/**
+ * Mulheres: mínimo de gordura maior (0,8 g/kg). Dieta muito pobre em gordura e em energia
+ * se associa a alterações do ciclo menstrual e da saúde óssea (baixa disponibilidade de energia,
+ * RED-S); proteína e carboidrato seguem a mesma lógica por kg.
+ */
+export const DEFAULT_MACROS_F: MacroSettings = { protPerKg: 2.0, carbG: 100, fatMinPerKg: 0.8 };
+
+export const defaultMacros = (sexo: 'M' | 'F'): MacroSettings => ({ ...(sexo === 'F' ? DEFAULT_MACROS_F : DEFAULT_MACROS) });
+
 export interface MacroTargets {
   kcal: number;
   prot: number;

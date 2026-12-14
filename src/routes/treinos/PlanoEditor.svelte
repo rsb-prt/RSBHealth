@@ -35,7 +35,10 @@
     const [d, i] = escolhendo;
     const exs = plano.dias[d].exercicios;
     if (i < 0) {
-      exs.push({ exId: ex.id, nome: ex.nome, series: 3, repsMin: ex.composto ? 8 : 10, repsMax: ex.composto ? 12 : 15, descansoSeg: ex.composto ? 90 : 60, segundos: null });
+      const f = plano.sexo === 'F';
+      exs.push(f
+        ? { exId: ex.id, nome: ex.nome, series: 3, repsMin: ex.composto ? 10 : 12, repsMax: ex.composto ? 15 : 20, descansoSeg: ex.composto ? 75 : 45, segundos: null, incrementoKg: ex.composto ? 2 : 1 }
+        : { exId: ex.id, nome: ex.nome, series: 3, repsMin: ex.composto ? 8 : 10, repsMax: ex.composto ? 12 : 15, descansoSeg: ex.composto ? 90 : 60, segundos: null });
     } else {
       exs[i] = { ...exs[i], exId: ex.id, nome: ex.nome, obs: undefined };
     }

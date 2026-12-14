@@ -5,11 +5,15 @@
   import { lastSetsFor } from '../../lib/repo';
   import { formatBR } from '../../lib/core/dates';
   import ExAnim from '../../lib/ui/ExAnim.svelte';
+  import { hasFigure } from '../../lib/core/figurePoses';
+  import { session } from '../../lib/session.svelte';
   import type { ExerciseSet } from '../../lib/db';
 
   let { profileId, id }: { profileId: string; id: string } = $props();
   let ex = $state<Exercise | null | undefined>(undefined);
   let ultimo = $state<{ data: string; series: ExerciseSet[] } | null>(null);
+  let verFotos = $state(false);
+  const ilustrada = $derived(!!ex && session.profile?.sexo === 'F' && hasFigure(ex.id));
 
   onMount(async () => {
     const { porId } = await loadCatalog();
@@ -28,8 +32,12 @@
   <h1>{ex.nome}</h1>
   {#if ex.traduzido}<p class="small muted" style="margin-top:-8px">{ex.nomeEn}</p>{/if}
   <div class="card" style="display:grid;place-items:center">
-    <ExAnim {ex} size={300} />
-    <p class="small muted">As duas fotos alternam: posição inicial e final.</p>
+    <ExAnim {ex} size={300} fotos={verFotos} />
+    {#if ilustrada && !verFotos}
+      <p class="small muted">Ilustração do app: posição inicial e final. <button type="button" class="link" onclick={() => (verFotos = true)}>Ver fotos originais</button></p>
+    {:else}
+      <p class="small muted">As duas fotos alternam: posição inicial e final.{#if ilustrada} <button type="button" class="link" onclick={() => (verFotos = false)}>Ver ilustração</button>{/if}</p>
+    {/if}
   </div>
   <div class="card">
     <div class="kv">
@@ -50,5 +58,5 @@
       <p class="small" style="margin:0">{ultimo.series.map((s) => [s.reps != null ? s.reps + ' rep' : '', s.kg ? s.kg + ' kg' : '', s.seg ? s.seg + ' s' : ''].filter(Boolean).join(' × ')).join(' · ')}</p>
     </div>
   {/if}
-  <p class="small muted">Fonte: free-exercise-db (domínio público).</p>
+  <p class="small muted">Fonte: free-exercise-db (domínio público).{#if ilustrada} Ilustração com figura feminina feita para o app.{/if}</p>
 {/if}

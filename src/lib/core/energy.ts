@@ -6,6 +6,9 @@ export const KCAL_PER_KG = 7700;
 
 export type Sex = 'M' | 'F';
 
+/** Peso usado só enquanto não há nenhuma pesagem (média aproximada de adultos no Brasil). */
+export const pesoPadrao = (sex: Sex) => (sex === 'F' ? 65 : 80);
+
 export interface BodyProfile {
   sex: Sex;
   age: number;
@@ -93,7 +96,7 @@ export function estimateTdee(days: DayPoint[], body: BodyProfile, opts: TdeeOpti
   // Basal: Katch-McArdle se houver % de gordura recente, senão Mifflin.
   const lastW = [...upToEnd].reverse().find((d) => d.weight != null);
   const lastF = [...upToEnd].reverse().find((d) => d.fatPct != null);
-  const weight = lastW?.weight ?? 80;
+  const weight = lastW?.weight ?? pesoPadrao(body.sex);
   const bmr = lastF?.fatPct != null
     ? katchMcArdle(weight * (1 - lastF.fatPct / 100))
     : mifflin(body.sex, weight, body.heightCm, body.age);
