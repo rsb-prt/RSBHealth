@@ -4,6 +4,7 @@
   import { allFoods, deleteRecipe, getRecipe, saveRecipe } from '../../lib/repo';
   import { recipeNutrition, type Ingredient, type Recipe, type RecipeMeal } from '../../lib/core/recipes';
   import { matches, type Food } from '../../lib/core/foods';
+  import NutrientTable from '../../lib/ui/NutrientTable.svelte';
 
   let { id }: { id: string } = $props();
   const REFEICOES: RecipeMeal[] = ['Café da manhã', 'Almoço', 'Lanche', 'Jantar', 'Ceia'];
@@ -111,6 +112,12 @@
       <div><div class="k">Fibra</div><div class="v">{fmt(n.porPorcao.fibra, 1)} g</div></div>
       <div><div class="k">Sódio</div><div class="v">{fmt(n.porPorcao.na)} mg</div></div>
     </div>
+    {#if r.ingredientes.length}
+      <details style="margin-top:8px">
+        <summary class="small">Todos os nutrientes por porção</summary>
+        <NutrientTable n={n.porPorcao} cob={n.cob} />
+      </details>
+    {/if}
   </div>
 
   <div class="card"><label>Modo de preparo<textarea rows="6" bind:value={r.preparo}></textarea></label></div>

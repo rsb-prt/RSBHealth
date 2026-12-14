@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import taco from '../../data/taco.json';
-import type { Food } from './foods';
+import { tacoToFood, type Food, type TacoRow } from './foods';
 import { macroTargets } from './macros';
 import { dayTotals, generateMenu, missingRoles, roleOf } from './menuPlan';
 import { recipeAsFood, recipeNutrition, type Recipe } from './recipes';
 import { aggregateMenus, fmtQty, mergeShopping } from './shopping';
 
-const foods: Food[] = (taco as any[]).map((t) => ({ id: 'taco-' + t.taco, nome: t.nome, grupo: t.grupo, fonte: 'TACO', per100: { kcal: t.kcal, prot: t.prot, gord: t.gord, carb: t.carb, fibra: t.fibra, ca: t.ca, mg: t.mg, fe: t.fe, na: t.na, k: t.k, zn: t.zn, vitc: t.vitc } }));
+const foods: Food[] = (taco as TacoRow[]).map(tacoToFood);
 const byName = (s: string) => foods.find((f) => f.nome.toLowerCase().startsWith(s.toLowerCase()))!;
 const all = new Map(foods.map((f) => [f.id, f]));
 

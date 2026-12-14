@@ -6,7 +6,8 @@
   import { addDays, formatBR, today, weekday, weekStart, WEEKDAYS } from '../lib/core/dates';
   import type { MenuMeal } from '../lib/core/menuPlan';
   import { matches, type Food } from '../lib/core/foods';
-  import { scale, sum } from '../lib/core/nutrients';
+  import { scale, sum, sumKnown } from '../lib/core/nutrients';
+  import NutrientTable from '../lib/ui/NutrientTable.svelte';
   import Progress from '../lib/ui/Progress.svelte';
 
   const profile = session.profile!;
@@ -48,6 +49,8 @@
     return base.filter((f) => matches(f, busca)).slice(0, 40);
   });
   const total = $derived(sum(logs.map((l) => l.n)));
+  const completoDia = $derived(sumKnown(logs.map((l) => ({ n: l.n, gramas: l.gramas, cob: l.cob }))));
+  let verTodos = $state(false);
   const previa = $derived(escolhido && gramas ? scale(escolhido.per100, gramas) : null);
 
   async function abrirCatalogo() {
@@ -172,3 +175,10 @@
     </div>
   {/if}
 {/each}
+
+{#if logs.length}
+  <div class="card">
+    <button class="link" style="padding:0" onclick={() => (verTodos = !verTodos)} aria-expanded={verTodos}>{verTodos ? '▾' : '▸'} Todos os nutrientes do dia</button>
+    {#if verTodos}<NutrientTable n={completoDia.total} cob={completoDia.cob} />{/if}
+  </div>
+{/if}

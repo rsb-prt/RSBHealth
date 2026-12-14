@@ -1,7 +1,7 @@
 import { db, uid, PROFILE_TABLES, type BPRow, type WorkoutLog, type ExerciseEntry, type ExerciseSet, type HealthWorkoutRow, type RouteRow, type DayMeta, type FoodLog, type HealthDay, type Measurement, type Meal, type Profile, type WeeklyTarget, type HealthDB } from './db';
 import { addDays, ageOn, dateRange, today, weekStart, type ISODate } from './core/dates';
-import { effectiveStatus, type Food, type FoodPref, type FoodStatus } from './core/foods';
-import { scale, sum, type Nutrients } from './core/nutrients';
+import { effectiveStatus, tacoToFood, type TacoRow, type Food, type FoodPref, type FoodStatus } from './core/foods';
+import { NUTRIENT_KEYS, scale, sum, sumKnown, type Coverage, type Nutrients } from './core/nutrients';
 import { calorieTarget, estimateTdee, trendWeights, type DayPoint, type TdeeEstimate } from './core/energy';
 import { macroTargets, DEFAULT_MACROS, type MacroTargets } from './core/macros';
 import { hashPassword, verifyPassword, encryptText, decryptText, type EncryptedFile } from './core/crypto';
@@ -11,24 +11,47 @@ import type { RoutineBlock } from './core/ics';
 import { DEFAULT_EQUIPMENT, type EquipmentSets } from './core/exercises';
 import type { TrainingPlan } from './core/trainingPlan';
 import { recipeAsFood, recipeFoodId, type Recipe } from './core/recipes';
+import { driFor, evaluate, type DriResult } from './core/dri';
+import type { Candidate } from './core/suggest';
 import { generateMenu, missingRoles, ROLE_PT, type WeekMenu } from './core/menuPlan';
 import { aggregateMenus, mergeShopping, type ShoppingItem } from './core/shopping';
 
 /* ---------- Alimentos (banco compartilhado) ---------- */
 
+/** Sobe quando src/data/taco.json muda: o aparelho regrava a TACO e recalcula receitas e registros antigos. */
+export const TACO_VERSAO = 2;
+
 export async function ensureFoodsSeeded(d: HealthDB = db): Promise<number> {
   const n = await d.foods.where('fonte').equals('TACO').count();
-  if (n > 0) return n;
+  const versao = Number((await d.local.get('tacoVersao'))?.value ?? (n > 0 ? 1 : 0));
+  if (n > 0 && versao >= TACO_VERSAO) return n;
   const { default: taco } = await import('../data/taco.json');
-  const foods: Food[] = (taco as any[]).map((t) => ({
-    id: 'taco-' + t.taco,
-    nome: t.nome,
-    grupo: t.grupo,
-    fonte: 'TACO',
-    per100: { kcal: t.kcal, prot: t.prot, gord: t.gord, carb: t.carb, fibra: t.fibra, ca: t.ca, mg: t.mg, fe: t.fe, na: t.na, k: t.k, zn: t.zn, vitc: t.vitc }
-  }));
+  const foods = (taco as TacoRow[]).map(tacoToFood);
   await d.foods.bulkPut(foods);
+  if (n > 0) await upgradeNutrients(d);
+  await d.local.put({ key: 'tacoVersao', value: TACO_VERSAO });
   return foods.length;
+}
+
+/**
+ * Depois de a TACO ganhar nutrientes: recalcula os alimentos das receitas e completa os registros
+ * do diário com as chaves que eles não tinham (as que já tinham não mudam).
+ */
+export async function upgradeNutrients(d: HealthDB = db) {
+  const foods = new Map((await d.foods.toArray()).map((f) => [f.id, f]));
+  const recipes = await d.recipes.toArray();
+  const novos = recipes.map((r) => recipeAsFood(r, foods));
+  await d.foods.bulkPut(novos);
+  for (const f of novos) foods.set(f.id, f);
+  await d.transaction('rw', d.logs, async () => {
+    await d.logs.toCollection().modify((l) => {
+      const f = foods.get(l.foodId);
+      if (!f || !l.gramas) return;
+      const extra = scale(f.per100, l.gramas);
+      for (const k of NUTRIENT_KEYS) if (!(k in l.n) && extra[k] !== undefined) (l.n as any)[k] = extra[k];
+      if (f.cob && !l.cob) l.cob = f.cob;
+    });
+  });
 }
 
 export const allFoods = () => db.foods.toArray();
@@ -94,7 +117,7 @@ export function defaultProfile(): Omit<Profile, 'id' | 'senha' | 'criadoEm'> {
 export const logsOn = (profileId: string, data: ISODate) => db.logs.where('[profileId+data]').equals([profileId, data]).toArray();
 
 export async function addLog(profileId: string, data: ISODate, refeicao: Meal, food: Food, gramas: number) {
-  const log: FoodLog = { id: uid(), profileId, data, refeicao, foodId: food.id, nome: food.nome, gramas, n: scale(food.per100, gramas) };
+  const log: FoodLog = { id: uid(), profileId, data, refeicao, foodId: food.id, nome: food.nome, gramas, n: scale(food.per100, gramas), ...(food.cob ? { cob: food.cob } : {}) };
   await db.logs.add(log);
   return log;
 }
@@ -277,6 +300,65 @@ export const targetsHistory = (profileId: string) => db.targets.where('profileId
 
 export async function totalsOn(profileId: string, data: ISODate): Promise<Nutrients> {
   return sum((await logsOn(profileId, data)).map((l) => l.n));
+}
+
+/** Todos os nutrientes do dia, com a cobertura (quanto do que foi comido tem dado de cada um). */
+export async function fullTotalsOn(profileId: string, data: ISODate): Promise<{ total: Nutrients; cob: Coverage }> {
+  return sumKnown((await logsOn(profileId, data)).map((l) => ({ n: l.n, gramas: l.gramas, cob: l.cob })));
+}
+
+/* ---------- Nutrientes x DRI ---------- */
+
+export interface NutrientReport {
+  de: ISODate; ate: ISODate;
+  /** Dias usados na média. */
+  dias: ISODate[];
+  /** true se a média usa só dias marcados como completos. */
+  soCompletos: boolean;
+  media: Nutrients;
+  cob: Coverage;
+  idade: number;
+  peso: number | null;
+  /** null para menores de 14 anos (sem tabela no app). */
+  resultados: DriResult[] | null;
+  logs: FoodLog[];
+}
+
+/**
+ * Média diária dos últimos `janela` dias comparada com as DRIs do perfil.
+ * Usa os dias marcados como completos; se não houver, os dias com registro antes de hoje.
+ */
+export async function nutrientReport(profile: Profile, janela = 14, on: ISODate = today()): Promise<NutrientReport> {
+  const de = addDays(on, -(janela - 1));
+  const [logs, metas] = await Promise.all([
+    db.logs.where('[profileId+data]').between([profile.id, de], [profile.id, on], true, true).toArray(),
+    db.dayMeta.where('[profileId+date]').between([profile.id, de], [profile.id, on], true, true).toArray()
+  ]);
+  const comRegistro = new Set(logs.map((l) => l.data));
+  let dias = metas.filter((m) => m.completo && comRegistro.has(m.date)).map((m) => m.date).sort();
+  const soCompletos = dias.length > 0;
+  if (!soCompletos) dias = [...comRegistro].filter((d) => d < on).sort();
+  const usados = logs.filter((l) => dias.includes(l.data));
+  const { total, cob } = sumKnown(usados.map((l) => ({ n: l.n, gramas: l.gramas, cob: l.cob })));
+  const media = {} as Nutrients;
+  for (const k of NUTRIENT_KEYS) media[k] = total[k] == null || !dias.length ? null : total[k]! / dias.length;
+  const idade = ageOn(profile.nascimento, on);
+  const plan = await weeklyPlan(profile, on);
+  const refs = driFor({ sexo: profile.sexo, idade, pesoKg: plan.peso, kcal: media.kcal || plan.target.kcal });
+  return { de, ate: on, dias, soCompletos, media, cob, idade, peso: plan.peso, resultados: refs && dias.length ? evaluate(refs, media, cob) : null, logs: usados };
+}
+
+/** Onde procurar sugestões: lista do perfil, receitas da casa e o resto do banco (menos os excluídos). */
+export async function suggestionPool(profileId: string, on: ISODate = today()): Promise<Candidate[]> {
+  const [foods, prefs] = await Promise.all([db.foods.toArray(), foodPrefs(profileId)]);
+  const pref = new Map(prefs.map((p) => [p.foodId, p]));
+  const out: Candidate[] = [];
+  for (const f of foods) {
+    const st = effectiveStatus(pref.get(f.id), on);
+    if (st === 'excluido' || st === 'pausado') continue;
+    out.push({ food: f, origem: f.fonte === 'Receita' ? 'receita' : st === 'ativo' ? 'lista' : 'catalogo' });
+  }
+  return out;
 }
 
 /* ---------- Exames ---------- */
