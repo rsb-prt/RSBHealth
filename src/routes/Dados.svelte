@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { session, fmt } from '../lib/session.svelte';
-  import { dailySeries, deleteMeasurement, getMeta, setMeta, measurements, saveHealthImport, saveMeasurement, targetsHistory, weeklyPlan, type SeriesDay } from '../lib/repo';
+  import { dailySeries, deleteMeasurement, getMeta, setMeta, measurements, saveHealthImport, workoutsMissingRoute, saveMeasurement, targetsHistory, weeklyPlan, type SeriesDay } from '../lib/repo';
   import { addDays, formatBR, today } from '../lib/core/dates';
   import { trendWeights } from '../lib/core/energy';
   import type { Measurement, WeeklyTarget } from '../lib/db';
@@ -56,14 +56,23 @@
         await setMeta(profile.id, 'pressaoHealthImportadaEm', new Date().toISOString());
         // Dados novos: recalcula a meta da semana com o peso e o gasto atualizados.
         await weeklyPlan(profile, hoje, true);
-        impMsg = `${m.days.length} dias, ${m.workouts.length} treinos, ${m.routes.length} rotas e ${m.pressures.length} medidas de pressão importados (${m.records.toLocaleString('pt-BR')} registros lidos)${since ? ', a partir de ' + formatBR(since) : ''}. Você já pode apagar o arquivo de exportação.`;
+        const d = m.diag;
+        const rotaInfo = [
+          d.recuperadas ? `${d.recuperadas} ${d.recuperadas === 1 ? 'rota recuperada' : 'rotas recuperadas'} para treinos de importações anteriores` : '',
+          d.semArquivo ? `${d.semArquivo} ${d.semArquivo === 1 ? 'treino cita' : 'treinos citam'} uma rota que não veio no arquivo` : '',
+          d.gpxFalhos ? `${d.gpxFalhos} ${d.gpxFalhos === 1 ? 'arquivo de rota ilegível' : 'arquivos de rota ilegíveis'}` : '',
+          /\.xml$/i.test(file.name) ? 'rotas GPS só vêm no export.zip, não no export.xml' : ''
+        ].filter(Boolean).join('; ');
+        impMsg = `${m.days.length} dias, ${m.workouts.length} treinos, ${m.routes.length} rotas e ${m.pressures.length} medidas de pressão importados (${m.records.toLocaleString('pt-BR')} registros lidos)${since ? ', a partir de ' + formatBR(since) : ''}.${rotaInfo ? ' Rotas: ' + rotaInfo + '.' : ''} Você já pode apagar o arquivo de exportação.`;
         progresso = null; w.terminate(); input.value = '';
         await load();
       }
     };
     // Pressão: na primeira importação depois deste recurso, traz todo o histórico do Health.
     const bpAll = !(await getMeta<string>(profile.id, 'pressaoHealthImportadaEm'));
-    w.postMessage({ file, since, bpAll });
+    // Treinos antigos ainda sem rota: procura as rotas deles também (ficam fora de `since`).
+    const pendentes = since ? await workoutsMissingRoute(profile.id, since) : [];
+    w.postMessage({ file, since, bpAll, pendentes });
   }
 
   // Medidas manuais

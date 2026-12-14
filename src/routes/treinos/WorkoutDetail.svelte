@@ -67,6 +67,14 @@
         <p class="small muted">A rota não está neste aparelho. Importe o export.zip (não só o export.xml) para trazê-la.</p>
       {/if}
     </div>
+  {:else if w.routeFile || (w.indoor === false && ['Walking', 'Running', 'Hiking', 'Cycling'].includes(w.type))}
+    <div class="card">
+      <h2>Rota GPS</h2>
+      <p class="small muted" style="margin-top:0">
+        {#if w.routeFile}O Health indica uma rota para este treino ({w.routeFile.split('/').pop()}), mas o arquivo dela ainda não foi lido.{:else}Treino ao ar livre sem rota importada.{/if}
+        Importe de novo o export.zip (não só o export.xml) em Dados: a importação procura as rotas que faltam também nos treinos antigos.
+      </p>
+    </div>
   {/if}
 
   <LogEditor {profileId} workout={w} {log} />
