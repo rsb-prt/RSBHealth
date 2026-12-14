@@ -88,7 +88,9 @@ export interface HealthWorkout {
   meta: Record<string, string>;
   events: Record<string, number>;
   activities?: { type: string; startMs: number; endMs: number; durationMin: number }[];
+  /** Primeiro arquivo de rota citado no XML (o treino pode ter mais de um trecho: ver routeFiles). */
   routeFile?: string;
+  routeFiles?: string[];
   hasRoute?: boolean;
 }
 
@@ -385,10 +387,11 @@ export class HealthAggregator {
 
     // Rota e subatividades têm MetadataEntry próprios: tira antes de ler os do treino.
     let rest = inner.replace(/<WorkoutRoute\b[\s\S]*?<\/WorkoutRoute>/g, (r) => {
-      const f = /<FileReference\s+path="([^"]+)"/.exec(r);
-      if (f) w.routeFile = decode(f[1]);
+      // Um treino pode ter várias rotas (ex.: GPS perdido e retomado): guarda todas.
+      for (const f of r.matchAll(/<FileReference\s+path="([^"]+)"/g)) (w.routeFiles ??= []).push(decode(f[1]));
       return '';
     });
+    if (w.routeFiles) w.routeFile = w.routeFiles[0];
     const acts: NonNullable<HealthWorkout['activities']> = [];
     rest = rest.replace(/<WorkoutActivity\s([^>]*?)(\/>|>[\s\S]*?<\/WorkoutActivity>)/g, (_all, body: string) => {
       const x = attrs(body);
@@ -608,28 +611,69 @@ export function fixZipName(name: string): string {
   }
 }
 
+/** O mínimo de um treino para ligá-lo a rotas (serve também para treinos já gravados). */
+export type RouteTarget = Pick<HealthWorkout, 'id' | 'startMs' | 'endMs' | 'routeFile' | 'routeFiles' | 'indoor'>;
+
+/** Junta trechos de rota do mesmo treino, em ordem de horário. */
+export function mergeRoutes(parts: WorkoutRoute[]): WorkoutRoute {
+  if (parts.length === 1) return parts[0];
+  const rs = [...parts].sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0));
+  const t0 = rs[0].startMs ?? 0;
+  const pts: number[] = [];
+  for (const r of rs) {
+    const off = r.startMs != null && rs[0].startMs != null ? Math.round((r.startMs - t0) / 1000) : 0;
+    for (let i = 0; i < r.pts.length; i += 4) pts.push(r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3] + off);
+  }
+  const last = rs.at(-1)!;
+  const endMs = rs.reduce<number | undefined>((m, r) => (r.endMs == null ? m : Math.max(m ?? r.endMs, r.endMs)), undefined);
+  return {
+    file: rs.map((r) => r.file).join(' + '),
+    pts,
+    distKm: round(rs.reduce((a, r) => a + r.distKm, 0), 2),
+    gainM: rs.reduce((a, r) => a + r.gainM, 0),
+    durationS: endMs != null && rs[0].startMs != null ? Math.round((endMs - rs[0].startMs) / 1000) : rs.reduce((a, r) => a + r.durationS, 0),
+    // Parciais por km de cada trecho (aproximação: o km que cruza dois trechos não entra).
+    splits: rs.flatMap((r) => r.splits),
+    startMs: rs[0].startMs,
+    endMs: endMs ?? last.endMs
+  };
+}
+
 /**
- * Liga cada treino à sua rota: primeiro pelo arquivo citado no XML (FileReference);
+ * Liga cada treino à sua rota: primeiro pelos arquivos citados no XML (FileReference);
  * se não bater, pelo horário (rota que começa dentro do treino, com 5 min de folga).
- * Devolve workoutId -> rota.
+ * Uma rota já usada ainda pode servir a outro treino ao ar livre no mesmo horário
+ * (ex.: o mesmo percurso gravado pelo Watch e por outro app), desde que se sobreponham bem.
+ * Devolve workoutId -> rota (trechos múltiplos já juntados).
  */
-export function matchRoutes(workouts: HealthWorkout[], routes: WorkoutRoute[]): Map<string, WorkoutRoute> {
+export function matchRoutes(workouts: RouteTarget[], routes: WorkoutRoute[]): Map<string, WorkoutRoute> {
   const out = new Map<string, WorkoutRoute>();
   const byKey = new Map(routes.map((r) => [routeMatchKey(r.file), r]));
   const used = new Set<WorkoutRoute>();
   for (const w of workouts) {
-    const r = w.routeFile ? byKey.get(routeMatchKey(w.routeFile)) : undefined;
-    if (r && !used.has(r)) { out.set(w.id, r); used.add(r); }
+    const files = w.routeFiles ?? (w.routeFile ? [w.routeFile] : []);
+    const found = files.map((f) => byKey.get(routeMatchKey(f))).filter((r): r is WorkoutRoute => !!r && !used.has(r));
+    if (!found.length) continue;
+    found.forEach((r) => used.add(r));
+    out.set(w.id, mergeRoutes([...new Set(found)]));
   }
   const SLACK = 5 * 60000;
+  const overlap = (w: RouteTarget, r: WorkoutRoute) => Math.min(w.endMs, r.endMs ?? r.startMs!) - Math.max(w.startMs, r.startMs!) + 1;
   for (const w of workouts) {
     if (out.has(w.id)) continue;
+    const cands = routes.filter((r) => r.startMs != null && r.startMs >= w.startMs - SLACK && r.startMs <= w.endMs + SLACK);
     let best: WorkoutRoute | null = null, bestOverlap = 0;
-    for (const r of routes) {
-      if (used.has(r) || r.startMs == null) continue;
-      if (r.startMs < w.startMs - SLACK || r.startMs > w.endMs + SLACK) continue;
-      const overlap = Math.min(w.endMs, r.endMs ?? r.startMs) - Math.max(w.startMs, r.startMs) + 1;
-      if (overlap > bestOverlap) { best = r; bestOverlap = overlap; }
+    for (const r of cands) {
+      if (used.has(r)) continue;
+      const o = overlap(w, r);
+      if (o > bestOverlap) { best = r; bestOverlap = o; }
+    }
+    if (!best && w.indoor !== true) {
+      for (const r of cands) {
+        const o = overlap(w, r);
+        const dur = Math.max(1, (r.endMs ?? r.startMs!) - r.startMs!);
+        if (o > bestOverlap && o >= dur * 0.5) { best = r; bestOverlap = o; }
+      }
     }
     if (best) { out.set(w.id, best); used.add(best); }
   }

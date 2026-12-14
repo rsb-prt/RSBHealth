@@ -140,6 +140,20 @@ export async function dayMeta(profileId: string, date: ISODate): Promise<DayMeta
 
 /* ---------- Apple Health e medidas ---------- */
 
+/** Tipos de treino que costumam ter GPS. */
+const GPS_TYPES = new Set(['Walking', 'Running', 'Hiking', 'Cycling', 'Wheelchair', 'WheelchairWalkPace', 'WheelchairRunPace', 'CrossCountrySkiing', 'DownhillSkiing', 'Snowboarding', 'Rowing', 'Paddling', 'Swimming', 'Skating', 'Golf', 'Climbing']);
+
+/**
+ * Treinos já gravados, antes de `before`, que não têm rota mas poderiam ter: citam um arquivo
+ * de rota no Health ou são atividades ao ar livre. A importação procura as rotas deles no ZIP.
+ */
+export async function workoutsMissingRoute(profileId: string, before: ISODate) {
+  const ws = await db.workouts.where('[profileId+date]').between([profileId, '0000-00-00'], [profileId, before], true, false).toArray();
+  return ws
+    .filter((w) => !w.hasRoute && (w.routeFile || (GPS_TYPES.has(w.type) && w.indoor !== true)))
+    .map((w) => ({ id: w.id, date: w.date, startMs: w.startMs, endMs: w.endMs, routeFile: w.routeFile, routeFiles: w.routeFiles, indoor: w.indoor }));
+}
+
 export async function saveHealthDays(profileId: string, days: DailyHealth[]) {
   await db.health.bulkPut(days.map((d) => ({ ...d, profileId })));
   await setMeta(profileId, 'ultimaImportacaoHealth', { em: new Date().toISOString(), ultimoDia: days.at(-1)?.date ?? null, dias: days.length });
@@ -153,6 +167,9 @@ export async function saveHealthImport(profileId: string, r: { days: DailyHealth
     for (const x of r.routes) withRoute.add(x.workoutId);
     await db.workouts.bulkPut(r.workouts.map((w) => ({ ...w, profileId, hasRoute: withRoute.has(w.id) || undefined })));
     await db.routes.bulkPut(r.routes.map((x) => ({ ...x, profileId })));
+    // Rotas achadas para treinos de importações anteriores (que não vieram nesta).
+    const novos = new Set(r.workouts.map((w) => w.id));
+    for (const x of r.routes) if (!novos.has(x.workoutId)) await db.workouts.update([profileId, x.workoutId], { hasRoute: true });
   });
   await saveHealthDays(profileId, r.days);
 }

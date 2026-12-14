@@ -30,6 +30,41 @@
   let duracaoMin = $state<number | null>(init?.duracaoMin ?? null);
   let obs = $state(init?.obs ?? '');
   let exercicios = $state<ExerciseEntry[]>(init?.exercicios ?? []);
+
+  /*
+   * Rascunho: o que foi digitado e ainda não salvo fica guardado no aparelho. Assim, abrir a
+   * ficha de um exercício (ou trocar de app) e voltar não apaga as séries já lançadas.
+   */
+  type Draft = { titulo: string; data: string; workoutId?: string; esforco: number | null; duracaoMin: number | null; obs: string; exercicios: ExerciseEntry[] };
+  const draftKey = `rascunhoTreino:${untrack(() => profileId)}:${init?.id ?? (wk ? 'w:' + wk.id : 'nova')}`;
+  const draftOf = (): Draft => ({ titulo, data, workoutId, esforco, duracaoMin, obs, exercicios: $state.snapshot(exercicios) });
+  let baseline = JSON.stringify(draftOf());
+  let recuperado = $state(false);
+  try {
+    const raw = localStorage.getItem(draftKey);
+    const d = raw ? (JSON.parse(raw) as Draft) : null;
+    if (d && Array.isArray(d.exercicios)) {
+      titulo = d.titulo;
+      data = d.data;
+      esforco = d.esforco;
+      duracaoMin = d.duracaoMin;
+      obs = d.obs;
+      workoutId = d.workoutId;
+      exercicios = d.exercicios;
+      recuperado = JSON.stringify(draftOf()) !== baseline;
+    }
+  } catch {
+    /* rascunho ilegível: ignora */
+  }
+  $effect(() => {
+    const atualJson = JSON.stringify(draftOf());
+    try {
+      if (atualJson === baseline) localStorage.removeItem(draftKey);
+      else localStorage.setItem(draftKey, atualJson);
+    } catch {
+      /* armazenamento cheio ou bloqueado */
+    }
+  });
   let nomes = $state<string[]>([]);
   let livres = $state<HealthWorkoutRow[]>([]);
   let msg = $state('');
@@ -116,6 +151,9 @@
       .map((e) => ({ ...e, nome: e.nome.trim(), series: e.series.filter((s) => s.reps != null || s.kg != null || s.seg != null) }));
     const saved = await saveWorkoutLog({ id: atual?.id, criadoEm: atual?.criadoEm, planoId: atual?.planoId, planoDia: atual?.planoDia, profileId, data, workoutId: workoutId || undefined, titulo: titulo.trim() || 'Treino', exercicios: ex, esforco, duracaoMin: workoutId ? null : duracaoMin, obs: obs.trim() || undefined });
     msg = 'Salvo.';
+    recuperado = false;
+    baseline = JSON.stringify(draftOf());
+    localStorage.removeItem(draftKey);
     const novo = !atual;
     atual = saved;
     if (novo && !workout) router.go('/treinos/s/' + saved.id);
@@ -123,12 +161,16 @@
   async function apagar() {
     if (!atual) return;
     await deleteWorkoutLog(atual.id);
+    localStorage.removeItem(draftKey);
     router.go('/treinos');
   }
 </script>
 
 <div class="card">
   <h2>{workout ? 'Exercícios deste treino' : 'Sessão registrada'}</h2>
+  {#if recuperado}
+    <p class="small" style="margin-top:0;color:var(--warn, #b26a00)">Recuperei o que você tinha digitado e ainda não salvou. Toque em Salvar para guardar.</p>
+  {/if}
   {#if workout}
     <p class="small muted" style="margin-top:0">Associe o que você fez durante este treino do Watch. Os dados do Health continuam vindo da importação; o que você registra aqui não é apagado ao reimportar.</p>
   {/if}
