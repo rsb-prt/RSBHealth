@@ -10,6 +10,7 @@ import type { MacroSettings } from './core/macros';
 import type { Sex } from './core/energy';
 import type { BPReading } from './core/pressure';
 import type { TrainingPlan } from './core/trainingPlan';
+import type { GoalMeta } from './core/goals';
 import type { Recipe } from './core/recipes';
 import type { WeekMenu } from './core/menuPlan';
 import type { ShoppingItem } from './core/shopping';
@@ -59,9 +60,10 @@ export interface RouteRow extends WorkoutRoute { profileId: string; workoutId: s
 
 export interface ExerciseSet { reps?: number | null; kg?: number | null; seg?: number | null }
 /** Meta do plano copiada para a sessão (o histórico não muda se o plano mudar). */
-export interface ExerciseTarget { series: number; repsMin: number; repsMax: number; segundos?: number | null; descansoSeg: number; incrementoKg?: number }
+export interface ExerciseTarget { series: number; repsMin: number; repsMax: number; segundos?: number | null; descansoSeg: number; incrementoKg?: number; /** Prescrição em texto (blocos de metas: tiros, testes). */ texto?: string }
 /** exId liga ao catálogo (free-exercise-db); entradas antigas ou livres só têm o nome. */
-export interface ExerciseEntry { nome: string; series: ExerciseSet[]; obs?: string; exId?: string; alvo?: ExerciseTarget }
+/** meta: o exercício veio de uma meta de desempenho (barra, corrida); testes atualizam o nível. */
+export interface ExerciseEntry { nome: string; series: ExerciseSet[]; obs?: string; exId?: string; alvo?: ExerciseTarget; meta?: GoalMeta }
 
 /**
  * Sessão registrada pelo usuário. Pode estar associada a um treino do Apple Health (workoutId)

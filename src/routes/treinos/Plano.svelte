@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { router, session } from '../../lib/session.svelte';
-  import { activePlan, listPlans, getEquipment, lastPlanDay, logsBetween, savePlan, startPlanSession } from '../../lib/repo';
+  import { activePlan, currentGoalStatus, listPlans, getEquipment, lastPlanDay, logsBetween, savePlan, startPlanSession } from '../../lib/repo';
   import { estimateMinutes, generatePlan, nextDayIndex, type TrainingPlan } from '../../lib/core/trainingPlan';
   import type { Exercise } from '../../lib/core/exercises';
   import { loadCatalog, prefetchPhotos } from '../../lib/exerciseCatalog';
   import { today } from '../../lib/core/dates';
   import type { WorkoutLog } from '../../lib/db';
   import ExAnim from '../../lib/ui/ExAnim.svelte';
+  import Metas from './Metas.svelte';
+  import { applyGoals, type GoalStatus } from '../../lib/core/goals';
 
   let { profileId }: { profileId: string } = $props();
 
@@ -21,9 +23,15 @@
   let minutos = $state(60);
   let fotos = $state('');
   let antigos = $state<TrainingPlan[]>([]);
+  let metas = $state<GoalStatus | null>(null);
+  /** Dias como serão sugeridos: com os blocos das metas no nível atual. */
+  const dias = $derived(plano ? plano.dias.map((_, i) => applyGoals(plano!.dias, i, metas, plano!.minutos, estimateMinutes)) : []);
+  const forca = (exs: TrainingPlan['dias'][number]['exercicios']) => exs.filter((e) => !(e as { meta?: string }).meta?.startsWith('corrida'));
+  const corridaMin = (exs: TrainingPlan['dias'][number]['exercicios']) => exs.reduce((a, e) => a + ((e as { minutos?: number }).minutos ?? 0), 0);
 
   async function load() {
-    const [p, cat, logs, todos] = await Promise.all([activePlan(profileId), loadCatalog(), logsBetween(profileId, today(), today()), listPlans(profileId)]);
+    const [p, cat, logs, todos, st] = await Promise.all([activePlan(profileId), loadCatalog(), logsBetween(profileId, today(), today()), listPlans(profileId), currentGoalStatus(profileId)]);
+    metas = st;
     antigos = todos.filter((x) => !x.ativo);
     porId = cat.porId;
     plano = p ?? null;
@@ -54,8 +62,9 @@
     const n = await prefetchPhotos(exs, (f, t) => (fotos = `Baixando ${f} de ${t}…`));
     fotos = `${n} fotos guardadas para usar sem internet.`;
   }
-  const presc = (e: TrainingPlan['dias'][number]['exercicios'][number]) =>
-    `${e.series} × ${e.segundos ? e.segundos + ' s' : e.repsMin + '–' + e.repsMax} · descanso ${e.descansoSeg} s`;
+  const presc = (e: TrainingPlan['dias'][number]['exercicios'][number] & { presc?: string }) =>
+    e.presc ?? `${e.series} × ${e.segundos ? e.segundos + ' s' : e.repsMin + '–' + e.repsMax} · descanso ${e.descansoSeg} s`;
+  async function recarregarMetas() { metas = await currentGoalStatus(profileId); }
 </script>
 
 {#if plano === undefined}
@@ -67,23 +76,25 @@
       <p class="small muted">{plano.diasSemana} dias por semana · até {plano.minutos} min por sessão. Progressão: mantenha a carga até fazer o topo da faixa em todas as séries; aí suba a carga.</p>
       <button class="primary" type="button" onclick={() => comecar(proximo)}>{deHoje ? 'Continuar' : 'Começar'} {plano.dias[proximo]?.nome}{deHoje ? '' : ' hoje'}</button>
     </div>
-    {#each plano.dias as d, i}
+    <Metas {profileId} onChange={recarregarMetas} />
+    {#each dias as d, i}
       <div class="card">
         <div class="row between">
           <h2 style="margin:0">{d.nome} {#if i === proximo}<span class="pill ok">próximo</span>{/if}</h2>
-          <span class="small muted">~{estimateMinutes(d.exercicios)} min</span>
+          <span class="small muted">~{estimateMinutes(forca(d.exercicios)) + corridaMin(d.exercicios)} min</span>
         </div>
         <ul class="list">
           {#each d.exercicios as e}
             {@const x = porId.get(e.exId)}
             <li>
-              <a href={'#/treinos/ex/' + encodeURIComponent(e.exId)} class="row" style="color:inherit;text-decoration:none;flex-wrap:nowrap">
+              <svelte:element this={x ? 'a' : 'div'} href={x ? '#/treinos/ex/' + encodeURIComponent(e.exId) : undefined} class="row" style="color:inherit;text-decoration:none;flex-wrap:nowrap">
                 {#if x}<ExAnim ex={x} size={64} />{/if}
-                <span><strong>{e.nome}</strong><br /><span class="small muted">{presc(e)}</span>{#if e.obs}<br /><span class="small muted">{e.obs}</span>{/if}</span>
-              </a>
+                <span><strong>{e.nome}</strong> {#if e.meta}<span class="pill">{e.meta.startsWith('barra') ? 'meta barra' : 'meta corrida'}</span>{/if}<br /><span class="small muted">{presc(e)}</span>{#if e.obs}<br /><span class="small muted">{e.obs}</span>{/if}</span>
+              </svelte:element>
             </li>
           {/each}
         </ul>
+        {#if d.removidos.length}<p class="small muted">Para caber em {plano.minutos} min com as metas, saíram: {d.removidos.join(', ')}.</p>{/if}
         {#if i !== proximo}<button type="button" onclick={() => comecar(i)}>Fazer este dia</button>{/if}
       </div>
     {/each}

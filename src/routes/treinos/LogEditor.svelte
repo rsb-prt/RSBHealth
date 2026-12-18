@@ -10,6 +10,7 @@
   import { today } from '../../lib/core/dates';
   import { localTime, workoutName } from '../../lib/core/workoutLabels';
   import { fmt } from '../../lib/session.svelte';
+  import { fmtMMSS, parseMMSS } from '../../lib/core/goals';
 
   /**
    * Exercícios feitos numa sessão. Com `workout`, fica associada a um treino do Apple Health;
@@ -79,7 +80,8 @@
   async function sugerir() {
     sugestoes = await Promise.all(
       exercicios.map(async (e) => {
-        if (!e.nome) return { kg: null, reps: null, seg: null, motivo: '' };
+        // Blocos de metas (testes, corrida) seguem a prescrição em texto, não a progressão dupla.
+        if (!e.nome || e.meta) return { kg: null, reps: null, seg: null, motivo: '' };
         const prev = await lastSetsFor(profileId, { exId: e.exId, nome: e.nome }, atual?.id);
         const alvo = e.alvo ?? { repsMin: 8, repsMax: 12, segundos: null };
         const s = suggestNext(alvo, prev?.series);
@@ -203,15 +205,21 @@
       </div>
       {#if e.alvo || sg?.motivo}
         <p class="small muted" style="margin:6px 0 0">
-          {#if e.alvo}Meta: {e.alvo.series} × {e.alvo.segundos ? e.alvo.segundos + ' s' : e.alvo.repsMin + '–' + e.alvo.repsMax} · descanso {e.alvo.descansoSeg} s.{/if}
+          {#if e.alvo?.texto}Meta: {e.alvo.texto}.{:else if e.alvo}Meta: {e.alvo.series} × {e.alvo.segundos ? e.alvo.segundos + ' s' : e.alvo.repsMin + '–' + e.alvo.repsMax} · descanso {e.alvo.descansoSeg} s.{/if}
           {#if sg?.ultima}Última vez: {sg.ultima}.{/if}
           {#if sg?.motivo}<br />Sugestão: {[sg.reps != null ? sg.reps + ' rep' : '', sg.kg != null ? sg.kg + ' kg' : '', sg.seg != null ? sg.seg + ' s' : ''].filter(Boolean).join(' × ')}. {sg.motivo}{/if}
         </p>
         <div class="row" style="gap:4px">
           {#if sg && (sg.reps != null || sg.kg != null || sg.seg != null)}<button type="button" class="link" onclick={() => usarSugestao(i)}>Preencher com a sugestão</button>{/if}
-          {#if e.alvo}<button type="button" class="link" onclick={() => descanso(e.alvo!.descansoSeg)}>⏱ Descanso {e.alvo.descansoSeg} s</button>{/if}
+          {#if e.alvo?.descansoSeg}<button type="button" class="link" onclick={() => descanso(e.alvo!.descansoSeg)}>⏱ Descanso {e.alvo.descansoSeg} s</button>{/if}
         </div>
       {/if}
+      {#if e.meta === 'corridaTeste' && e.nome.startsWith('Teste')}
+        <label style="margin-top:6px">Tempo total (mm:ss)
+          <input inputmode="numeric" placeholder="14:30" value={e.series[0]?.seg ? fmtMMSS(e.series[0].seg) : ''}
+            onchange={(ev) => { const v = parseMMSS(ev.currentTarget.value); if (!e.series.length) e.series.push({ reps: null, kg: null, seg: null }); e.series[0].seg = v; }} />
+        </label>
+      {:else}
       <table style="margin-top:6px">
         <thead><tr><th>Série</th><th class="num">Reps</th><th class="num">Carga (kg)</th><th class="num">Tempo (s)</th><th></th></tr></thead>
         <tbody>
@@ -227,6 +235,7 @@
         </tbody>
       </table>
       <button type="button" class="link" onclick={() => addSerie(e)}>+ série</button>
+      {/if}
       <input style="margin-top:4px" bind:value={e.obs} placeholder="Observação (pegada, elástico usado…)" />
     </div>
   {/each}
