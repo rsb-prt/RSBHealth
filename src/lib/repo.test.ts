@@ -218,3 +218,37 @@ describe('receitas, cardápio e compras', () => {
     expect(r.faltam).toContain('proteínas');
   });
 });
+
+describe('metas de desempenho', () => {
+  it('sessão do plano traz os blocos e o teste feito na sessão atualiza o nível', async () => {
+    const p = await perfil();
+    const plan = await repo.savePlan({ profileId: p.id, nome: 'P', local: 'casa', diasSemana: 4, minutos: 60, ativo: true, dias: [
+      { nome: 'Superior A', exercicios: [{ exId: 'Dumbbell_Bench_Press', nome: 'Supino', series: 3, repsMin: 6, repsMax: 10, descansoSeg: 120 }, { exId: 'Pullups', nome: 'Barra', series: 3, repsMin: 6, repsMax: 10, descansoSeg: 120 }] },
+      { nome: 'Inferior A', exercicios: [{ exId: 'Goblet_Squat', nome: 'Agachamento', series: 3, repsMin: 6, repsMax: 10, descansoSeg: 120 }] }
+    ] });
+    // Sem metas ativadas, a sessão é a do plano.
+    expect((await repo.startPlanSession(p.id, plan, 0, '2026-12-01')).exercicios.map((e) => e.nome)).toEqual(['Supino', 'Barra']);
+    await repo.saveGoals(p.id, { ...repo_defaults() });
+    const s = await repo.startPlanSession(p.id, plan, 0, '2026-12-02');
+    expect(s.exercicios[0].meta).toBe('barraTeste');
+    expect(s.exercicios.some((e) => e.nome === 'Barra')).toBe(false);
+    s.exercicios[0].series = [{ reps: 3 }];
+    await repo.saveWorkoutLog(s);
+    const st = (await repo.currentGoalStatus(p.id, '2026-12-03'))!;
+    expect(st.barra.atual).toBe(3);
+    expect(st.barra.testeDevido).toBe(false);
+    const s2 = await repo.startPlanSession(p.id, plan, 0, '2026-12-05');
+    expect(s2.exercicios.find((e) => e.meta === 'barra')!.nome).toContain('volume');
+    // Corrida em sessão própria: primeiro o teste.
+    const r = await repo.startRunSession(p.id, 'corridaInt', '2026-12-05');
+    expect(r.titulo).toBe('Corrida · teste');
+    await repo.addGoalTest(p.id, { data: '2026-12-06', tipo: 'corrida', valor: 900, distM: 2400, fonte: 'manual' });
+    const r2 = await repo.startRunSession(p.id, 'corridaInt', '2026-12-08');
+    expect(r2.titulo).toBe('Corrida · tiros');
+    expect(r2.exercicios[1].alvo!.texto).toMatch(/6 × 400 m em 2:28/);
+  });
+});
+
+function repo_defaults() {
+  return { barra: { ativo: true, alvoReps: 5 }, corrida: { ativo: true, distM: 2400, alvoSeg: 870, onde: 'separado' as const } };
+}

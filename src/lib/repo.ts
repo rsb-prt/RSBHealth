@@ -9,7 +9,8 @@ import type { DailyHealth, HealthBP, HealthWorkout, WorkoutRoute } from './core/
 import type { ExamImportFile } from './core/exams';
 import type { RoutineBlock } from './core/ics';
 import { DEFAULT_EQUIPMENT, type EquipmentSets } from './core/exercises';
-import type { TrainingPlan } from './core/trainingPlan';
+import { estimateMinutes, type TrainingPlan } from './core/trainingPlan';
+import { applyGoals, corridaBlock, DEFAULT_GOALS, goalStatus, type GoalMeta, type GoalSettings, type GoalStatus, type GoalTest, type LoggedEntry } from './core/goals';
 import { recipeAsFood, recipeFoodId, type Recipe } from './core/recipes';
 import { driFor, evaluate, type DriResult } from './core/dri';
 import type { Candidate } from './core/suggest';
@@ -527,17 +528,77 @@ export async function lastSetsFor(profileId: string, ex: { exId?: string; nome: 
   return null;
 }
 
-/** Cria a sessão de um dia do plano, com os exercícios e metas; as séries ficam em branco para preencher. */
+type PlanItem = TrainingPlan['dias'][number]['exercicios'][number] & { meta?: GoalMeta; presc?: string };
+const toEntry = (e: PlanItem): ExerciseEntry => ({
+  nome: e.nome,
+  exId: e.exId || undefined,
+  obs: e.obs,
+  meta: e.meta,
+  alvo: { series: e.series, repsMin: e.repsMin, repsMax: e.repsMax, segundos: e.segundos ?? null, descansoSeg: e.descansoSeg, incrementoKg: e.incrementoKg, texto: e.presc },
+  series: Array.from({ length: e.series }, () => ({ reps: null, kg: null, seg: null }))
+});
+
+/**
+ * Cria a sessão de um dia do plano, com os exercícios e metas; as séries ficam em branco para preencher.
+ * Com metas de desempenho ativas, o dia já vem com os blocos de barra e corrida do nível atual.
+ */
 export async function startPlanSession(profileId: string, plan: TrainingPlan, dia: number, data: ISODate = today()): Promise<WorkoutLog> {
-  const d = plan.dias[dia];
-  const exercicios: ExerciseEntry[] = d.exercicios.map((e) => ({
-    nome: e.nome,
-    exId: e.exId,
-    obs: e.obs,
-    alvo: { series: e.series, repsMin: e.repsMin, repsMax: e.repsMax, segundos: e.segundos ?? null, descansoSeg: e.descansoSeg, incrementoKg: e.incrementoKg },
-    series: Array.from({ length: e.series }, () => ({ reps: null, kg: null, seg: null }))
-  }));
-  return saveWorkoutLog({ profileId, data, titulo: d.nome, exercicios, planoId: plan.id, planoDia: dia, esforco: null, duracaoMin: null });
+  const st = await currentGoalStatus(profileId, data);
+  const d = applyGoals(plan.dias, dia, st, plan.minutos, estimateMinutes);
+  return saveWorkoutLog({ profileId, data, titulo: d.nome, exercicios: d.exercicios.map(toEntry), planoId: plan.id, planoDia: dia, esforco: null, duracaoMin: null });
+}
+
+/* ---------- Metas de desempenho (barra fixa, corrida) ---------- */
+
+export const getGoals = async (profileId: string): Promise<GoalSettings> => {
+  const g = await getMeta<Partial<GoalSettings>>(profileId, 'metas');
+  return { barra: { ...DEFAULT_GOALS.barra, ...g?.barra }, corrida: { ...DEFAULT_GOALS.corrida, ...g?.corrida } };
+};
+/** Metas ligadas no perfil? (sem registro, ficam desligadas até a pessoa ativar.) */
+export const goalsEnabled = async (profileId: string) => (await getMeta<GoalSettings>(profileId, 'metas')) != null;
+export const saveGoals = (profileId: string, g: GoalSettings) => setMeta(profileId, 'metas', g);
+export const goalTests = async (profileId: string) => (await getMeta<GoalTest[]>(profileId, 'metasTestes')) ?? [];
+export async function addGoalTest(profileId: string, t: Omit<GoalTest, 'id'>): Promise<void> {
+  await setMeta(profileId, 'metasTestes', [...(await goalTests(profileId)), { ...t, id: uid() }]);
+}
+export async function deleteGoalTest(profileId: string, id: string): Promise<void> {
+  await setMeta(profileId, 'metasTestes', (await goalTests(profileId)).filter((t) => t.id !== id));
+}
+
+/** Testes vindos das sessões (para mostrar no histórico das metas). */
+export async function sessionGoalTests(profileId: string): Promise<GoalTest[]> {
+  const out: GoalTest[] = [];
+  await db.workoutLogs.where('profileId').equals(profileId).each((l) => {
+    for (const e of l.exercicios) {
+      if (e.meta === 'barraTeste' && e.series.some((s) => s.reps != null)) out.push({ id: l.id, data: l.data, tipo: 'barra', valor: Math.max(...e.series.map((s) => s.reps ?? 0)), fonte: 'sessao' });
+      const seg = e.meta === 'corridaTeste' ? e.series.find((s) => s.seg)?.seg : null;
+      if (seg) out.push({ id: l.id, data: l.data, tipo: 'corrida', valor: seg, fonte: 'sessao' });
+    }
+  });
+  return out;
+}
+
+/** Nível atual das metas, ou null se o perfil não ativou nenhuma. */
+export async function currentGoalStatus(profileId: string, hoje: ISODate = today()): Promise<GoalStatus | null> {
+  if (!(await goalsEnabled(profileId))) return null;
+  const cfg = await getGoals(profileId);
+  if (!cfg.barra.ativo && !cfg.corrida.ativo) return null;
+  const [testes, logs, corridas] = await Promise.all([
+    goalTests(profileId),
+    db.workoutLogs.where('profileId').equals(profileId).toArray(),
+    workoutsBetween(profileId, addDays(hoje, -42), hoje)
+  ]);
+  const entradas: LoggedEntry[] = logs.filter((l) => l.data <= hoje).flatMap((l) => l.exercicios.map((e) => ({ logId: l.id, data: l.data, meta: e.meta, exId: e.exId, series: e.series })));
+  return goalStatus(cfg, testes, entradas, corridas, hoje);
+}
+
+/** Sessão de corrida avulsa (metas com a corrida fora dos dias do plano). */
+export async function startRunSession(profileId: string, tipo: 'corridaInt' | 'corridaCont', data: ISODate = today()): Promise<WorkoutLog> {
+  const st = await currentGoalStatus(profileId, data);
+  if (!st) throw new Error('Metas desligadas.');
+  const bloco = corridaBlock(st, tipo);
+  const titulo = bloco.some((b) => b.meta === 'corridaTeste') ? 'Corrida · teste' : tipo === 'corridaInt' ? 'Corrida · tiros' : 'Corrida · contínua';
+  return saveWorkoutLog({ profileId, data, titulo, exercicios: bloco.map(toEntry), esforco: null, duracaoMin: null });
 }
 
 /* ---------- Receitas (compartilhadas) ---------- */
